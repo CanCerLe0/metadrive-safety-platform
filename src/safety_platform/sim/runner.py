@@ -44,6 +44,7 @@ class RunOutcome:
     metrics_version: str
     metadrive_version: str
     metadrive_sha: str
+    scene_id: str
 
 
 def _vehicle_state(vehicle) -> VehicleState:
@@ -216,4 +217,5 @@ def run_bundle(
         render_mean_ms=float(np.mean(render_times)) if render_times else 0.0,
         seed=seed, policy_version=policy.version, metrics_version=METRICS_VERSION,
         metadrive_version=manifest.metadrive_version, metadrive_sha=manifest.metadrive_sha,
+        scene_id=manifest.scene_id,
     )

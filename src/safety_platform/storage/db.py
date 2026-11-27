@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from sqlalchemy import create_engine, event
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import sessionmaker
 
 
 def make_engine(path: Path):
@@ -27,12 +27,17 @@ def make_engine(path: Path):
 
 class Database:
     def __init__(self, path: Path):
-        self.engine = make_engine(path)
+        self.path = Path(path).resolve()
+        self.engine = make_engine(self.path)
         self.session_factory = sessionmaker(self.engine, expire_on_commit=False)
 
     def create_schema(self) -> None:
-        from safety_platform.storage.models import Base
-        Base.metadata.create_all(self.engine)
+        from alembic import command
+        from alembic.config import Config
+
+        config = Config(str(Path(__file__).resolve().parents[3] / "alembic.ini"))
+        config.attributes["database_path"] = self.path
+        command.upgrade(config, "head")
 
     @contextmanager
     def session(self):
@@ -42,4 +47,12 @@ class Database:
             except BaseException:
                 session.rollback()
                 raise
+
+    @contextmanager
+    def write_session(self):
+        # Acquire the SQLite writer lock before reading a version head. This
+        # makes head validation and the ensuing insert one atomic decision.
+        with self.session() as session:
+            session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+            yield session
 

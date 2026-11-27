@@ -15,7 +15,8 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-database_path = Path(os.environ.get("SAFETY_PLATFORM_DB", Path(__file__).resolve().parents[1] / "var" / "safety_platform.sqlite3"))
+database_path = Path(config.attributes.get("database_path") or os.environ.get(
+    "SAFETY_PLATFORM_DB", Path(__file__).resolve().parents[1] / "var" / "safety_platform.sqlite3"))
 database_path.parent.mkdir(parents=True, exist_ok=True)
 config.set_main_option("sqlalchemy.url", f"sqlite:///{database_path}")
 target_metadata = Base.metadata

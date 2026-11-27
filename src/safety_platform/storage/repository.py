@@ -8,8 +8,9 @@ from uuid import UUID
 
 from sqlalchemy import select
 
+from safety_platform.domain.registry import DEFAULT_REGISTRY, ScenarioRegistry
 from safety_platform.domain.spec import ScenarioSpec
-from safety_platform.sim.bundle import NativeBundle
+from safety_platform.sim.bundle import NativeBundle, verify_bundle
 from safety_platform.sim.runner import RunOutcome
 from safety_platform.storage.db import Database
 from safety_platform.storage.models import (
@@ -26,7 +27,7 @@ class RequirementRepository:
     def create(self, data: RequirementCreate) -> RequirementVersion:
         if not data.code.strip() or not data.title.strip():
             raise ValueError("requirement code and title are required")
-        with self.db.session() as session:
+        with self.db.write_session() as session:
             requirement = Requirement(code=data.code.strip(), current_version=1)
             session.add(requirement)
             session.flush()
@@ -40,7 +41,7 @@ class RequirementRepository:
             return version
 
     def revise(self, requirement_id: UUID, data: RequirementUpdate) -> RequirementVersion:
-        with self.db.session() as session:
+        with self.db.write_session() as session:
             requirement = session.get(Requirement, requirement_id)
             if requirement is None or requirement.archived:
                 raise KeyError(requirement_id)
@@ -67,7 +68,7 @@ class RequirementRepository:
             return version
 
     def archive(self, requirement_id: UUID) -> None:
-        with self.db.session() as session:
+        with self.db.write_session() as session:
             requirement = session.get(Requirement, requirement_id)
             if requirement is None:
                 raise KeyError(requirement_id)
@@ -103,14 +104,18 @@ class RequirementRepository:
 
 
 class ScenarioRepository:
-    def __init__(self, db: Database):
+    def __init__(self, db: Database, *, registry: ScenarioRegistry = DEFAULT_REGISTRY):
         self.db = db
+        self.registry = registry
 
     def create_version(self, scenario_id: UUID, spec: ScenarioSpec, bundle: NativeBundle) -> ScenarioVersion:
-        if bundle.scene_id != spec.fingerprint():
+        manifest = verify_bundle(bundle.directory)
+        if bundle.scene_id != manifest.scene_id or manifest.scene_id != spec.fingerprint():
             raise ValueError("bundle does not match scenario specification")
+        self.registry.get(spec.template_id, spec.template_version)
+        latest_type = self.registry.get(spec.template_id)
         manifest_hash = hashlib.sha256(Path(bundle.manifest_path).read_bytes()).hexdigest()
-        with self.db.session() as session:
+        with self.db.write_session() as session:
             scenario = session.get(Scenario, scenario_id)
             if scenario is None:
                 scenario = Scenario(id=scenario_id, current_version=0, template_id=spec.template_id)
@@ -118,10 +123,14 @@ class ScenarioRepository:
             elif scenario.template_id != spec.template_id:
                 raise ValueError("scenario template type cannot change")
             template = session.scalar(select(ScenarioTemplate).where(ScenarioTemplate.template_id == spec.template_id))
+            metadata = {"json_schema": latest_type.json_schema, "form_fields": latest_type.form_fields}
             if template is None:
-                session.add(ScenarioTemplate(template_id=spec.template_id, current_version=spec.template_version))
+                session.add(ScenarioTemplate(template_id=spec.template_id,
+                                             current_version=latest_type.template_version,
+                                             metadata_json=metadata))
             else:
-                template.current_version = spec.template_version
+                template.current_version = latest_type.template_version
+                template.metadata_json = metadata
             scenario.current_version += 1
             version = ScenarioVersion(scenario_id=scenario_id, version=scenario.current_version,
                                       template_id=spec.template_id, template_version=spec.template_version,
@@ -140,7 +149,7 @@ class ScenarioRepository:
             return version
 
     def link(self, requirement_version_id: UUID, scenario_version_id: UUID) -> RequirementScenarioLink:
-        with self.db.session() as session:
+        with self.db.write_session() as session:
             requirement = session.get(RequirementVersion, requirement_version_id)
             scene = session.get(ScenarioVersion, scenario_version_id)
             if requirement is None or scene is None:
@@ -212,7 +221,7 @@ class ScenarioRepository:
                     RequirementScenarioLink.scenario_version_id == ScenarioVersion.id).join(
                     RequirementVersion, RequirementScenarioLink.requirement_version_id == RequirementVersion.id
                 ).where(RequirementVersion.requirement_id == requirement_id)
-            return list(session.scalars(statement.order_by(ScenarioVersion.created_at)))
+            return list(session.scalars(statement.distinct().order_by(ScenarioVersion.created_at)))
 
 
 def _latest_labels(session, run_ids: list[UUID]) -> list[SafetyLabel]:
@@ -232,9 +241,12 @@ class RunRepository:
         self.db = db
 
     def save(self, outcome: RunOutcome, scenario_version_id: UUID) -> SimulationRun:
-        with self.db.session() as session:
-            if session.get(ScenarioVersion, scenario_version_id) is None:
+        with self.db.write_session() as session:
+            scene = session.get(ScenarioVersion, scenario_version_id)
+            if scene is None:
                 raise KeyError(scenario_version_id)
+            if outcome.scene_id != scene.fingerprint:
+                raise ValueError("run scene does not match scenario version")
             run = SimulationRun(scenario_version_id=scenario_version_id, status=outcome.status,
                 trajectory_path=str(outcome.trajectory_path), seed=outcome.seed,
                 policy_version=outcome.policy_version, metrics_version=outcome.metrics_version,
@@ -280,7 +292,7 @@ class RunRepository:
     def set_safety_label(self, run_id: UUID, label: SafetyLabelInput) -> SafetyLabel:
         if label.value not in {"safe", "unsafe"} or not label.operator.strip() or not label.reason.strip():
             raise ValueError("manual label needs safe/unsafe value, operator and reason")
-        with self.db.session() as session:
+        with self.db.write_session() as session:
             previous = session.scalar(select(SafetyLabel).where(SafetyLabel.run_id == run_id).order_by(
                 SafetyLabel.revision.desc()).limit(1))
             if previous is None:

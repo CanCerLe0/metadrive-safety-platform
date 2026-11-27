@@ -1,19 +1,25 @@
 """Version and evidence contracts at the SQLite boundary."""
 
 from pathlib import Path
+import hashlib
+import json
+import threading
+import time
 from uuid import uuid4
 
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.exc import InvalidRequestError
 
 from safety_platform.domain.spec import ScenarioSpec
+from safety_platform.domain.registry import ScenarioRegistry
+from safety_platform.domain.templates import BuiltinScenarioType
 from safety_platform.sim.bundle import NativeBundle
 from safety_platform.sim.runner import RunOutcome
 from safety_platform.storage.db import Database
-from safety_platform.storage.models import RequirementCreate, RequirementUpdate, SafetyLabelInput
+from safety_platform.storage.models import RequirementCreate, RequirementUpdate, SafetyLabelInput, ScenarioTemplate
 from safety_platform.storage.repository import RequirementRepository, RunRepository, ScenarioRepository
 from tests.factories import spec_data
 
@@ -27,15 +33,26 @@ def repos(tmp_path):
 
 def bundle_at(path: Path, spec: ScenarioSpec) -> NativeBundle:
     path.mkdir()
-    (path / "manifest.json").write_text('{"files": {}}')
     names = ("sd_scene.pkl", "dataset_summary.pkl", "dataset_mapping.pkl", "manifest.json", "scenario_spec.json")
+    for name in names[:3]:
+        (path / name).write_bytes(b"fixture native data")
+    (path / "scenario_spec.json").write_text(spec.model_dump_json())
+    from safety_platform.sim.probe import _metadrive_identity
+    version, sha = _metadrive_identity()
+    files = {name: hashlib.sha256((path / name).read_bytes()).hexdigest() for name in (*names[:3], names[4])}
+    (path / "manifest.json").write_text(json.dumps({
+        "scene_id": spec.fingerprint(), "scene_file": names[0], "template_id": spec.template_id,
+        "template_version": spec.template_version, "generator_version": "1.0",
+        "metadrive_version": version, "metadrive_sha": sha, "seed": spec.seed,
+        "reactive_traffic": False, "files": files,
+    }))
     return NativeBundle(path, spec.fingerprint(), *(path / name for name in names))
 
 
-def outcome_at(path: Path, *, ttc: float = 0.8) -> RunOutcome:
+def outcome_at(path: Path, spec: ScenarioSpec, *, ttc: float = 0.8) -> RunOutcome:
     path.write_text('{"steps": []}')
     return RunOutcome("completed", path, False, False, True, ttc, True, None, True,
-                      "horizon", 100, 0, 0.0, 42, "rule-1", "ttc-1", "0.4.3", "abc")
+                      "horizon", 100, 0, 0.0, 42, "rule-1", "ttc-1", "0.4.3", "abc", spec.fingerprint())
 
 
 def test_revision_preserves_old_evidence_and_marks_link_stale(repos, tmp_path):
@@ -46,7 +63,7 @@ def test_revision_preserves_old_evidence_and_marks_link_stale(repos, tmp_path):
     scenario_id = uuid4()
     old_scene_version = scenarios.create_version(scenario_id, spec, bundle_at(tmp_path / "b1", spec))
     link = scenarios.link(old_version.id, old_scene_version.id)
-    old_run = runs.save(outcome_at(tmp_path / "track.json"), old_scene_version.id)
+    old_run = runs.save(outcome_at(tmp_path / "track.json", spec), old_scene_version.id)
     new_version = requirements.revise(old_version.requirement_id, RequirementUpdate(title="Avoid dangerous cut-in"))
     assert old_version.id != new_version.id
     assert old_version.version == 1 and new_version.version == 2
@@ -67,7 +84,7 @@ def test_manual_label_keeps_auto_label_and_reason(repos, tmp_path):
     _, _, scenarios, runs = repos
     spec = ScenarioSpec.model_validate(spec_data())
     scene = scenarios.create_version(uuid4(), spec, bundle_at(tmp_path / "b", spec))
-    run = runs.save(outcome_at(tmp_path / "track.json"), scene.id)
+    run = runs.save(outcome_at(tmp_path / "track.json", spec), scene.id)
     original_auto_value = runs.get_label(run.id).auto_value
     assert original_auto_value == "unsafe"
     label = runs.set_safety_label(run.id, SafetyLabelInput(value="safe", operator="reviewer", reason="Reviewed trajectory"))
@@ -96,7 +113,7 @@ def test_completed_run_and_scenario_version_cannot_be_overwritten(repos, tmp_pat
     db, _, scenarios, runs = repos
     spec = ScenarioSpec.model_validate(spec_data())
     scene = scenarios.create_version(uuid4(), spec, bundle_at(tmp_path / "b", spec))
-    run = runs.save(outcome_at(tmp_path / "track.json"), scene.id)
+    run = runs.save(outcome_at(tmp_path / "track.json", spec), scene.id)
     with pytest.raises(InvalidRequestError):
         with db.session() as session:
             session.get(type(scene), scene.id).spec_json = "{}"
@@ -113,7 +130,7 @@ def test_combined_run_query_filters_requirement_scene_label_and_metric(repos, tm
     spec = ScenarioSpec.model_validate(spec_data())
     scene = scenarios.create_version(uuid4(), spec, bundle_at(tmp_path / "b", spec))
     scenarios.link(requirement.id, scene.id)
-    run = runs.save(outcome_at(tmp_path / "track.json"), scene.id)
+    run = runs.save(outcome_at(tmp_path / "track.json", spec), scene.id)
     assert [row.id for row in runs.search(requirement_id=requirement.requirement_id,
                                            scenario_id=scene.scenario_id, label="unsafe", max_ttc=1.0)] == [run.id]
     assert runs.search(requirement_id=requirement.requirement_id, min_ttc=2.0) == []
@@ -131,7 +148,7 @@ def test_migration_blocks_direct_evidence_overwrite(tmp_path, monkeypatch):
     requirement = requirements.create(RequirementCreate(code="R-4", title="Immutable"))
     spec = ScenarioSpec.model_validate(spec_data())
     scene = scenarios.create_version(uuid4(), spec, bundle_at(tmp_path / "b", spec))
-    run = runs.save(outcome_at(tmp_path / "track.json"), scene.id)
+    run = runs.save(outcome_at(tmp_path / "track.json", spec), scene.id)
     with db.engine.begin() as connection:
         with pytest.raises(Exception, match="immutable"):
             connection.execute(text("UPDATE requirement_versions SET title='changed' WHERE id=:id"),
@@ -142,3 +159,102 @@ def test_migration_blocks_direct_evidence_overwrite(tmp_path, monkeypatch):
         with pytest.raises(Exception, match="immutable"):
             connection.execute(text("UPDATE simulation_runs SET min_ttc=10 WHERE id=:id"),
                                {"id": run.id.hex})
+
+
+def test_create_schema_uses_same_migration_guards(repos):
+    db, requirements, _, _ = repos
+    version = requirements.create(RequirementCreate(code="R-5", title="Original"))
+    with db.engine.begin() as connection:
+        assert connection.scalar(text("SELECT COUNT(*) FROM alembic_version")) == 1
+        with pytest.raises(Exception, match="immutable"):
+            connection.execute(text("UPDATE requirement_versions SET title='rewritten' WHERE id=:id"),
+                               {"id": version.id.hex})
+
+
+def test_create_version_rejects_incomplete_bundle(repos, tmp_path):
+    _, _, scenarios, _ = repos
+    spec = ScenarioSpec.model_validate(spec_data())
+    bundle = bundle_at(tmp_path / "b", spec)
+    bundle.mapping_path.unlink()
+    with pytest.raises(ValueError):
+        scenarios.create_version(uuid4(), spec, bundle)
+
+
+def test_run_cannot_be_attributed_to_another_scene(repos, tmp_path):
+    _, _, scenarios, runs = repos
+    original = ScenarioSpec.model_validate(spec_data())
+    other = ScenarioSpec.model_validate(spec_data(seed=43))
+    scenarios.create_version(uuid4(), original, bundle_at(tmp_path / "b1", original))
+    wrong_scene = scenarios.create_version(uuid4(), other, bundle_at(tmp_path / "b2", other))
+    with pytest.raises(ValueError, match="scene"):
+        runs.save(outcome_at(tmp_path / "track.json", original), wrong_scene.id)
+
+
+def test_concurrent_revision_cannot_leave_old_link_current(repos, tmp_path):
+    db, requirements, scenarios, _ = repos
+    version = requirements.create(RequirementCreate(code="R-6", title="Concurrent"))
+    spec = ScenarioSpec.model_validate(spec_data())
+    scene = scenarios.create_version(uuid4(), spec, bundle_at(tmp_path / "b", spec))
+    paused = threading.Event()
+    release = threading.Event()
+    errors = []
+    result = []
+
+    def pause_link(_conn, _cursor, statement, _parameters, _context, _executemany):
+        if statement.startswith("INSERT INTO requirement_scenario_links"):
+            paused.set()
+            release.wait(timeout=5)
+
+    def create_link():
+        try:
+            result.append(scenarios.link(version.id, scene.id))
+        except Exception as exc:
+            errors.append(exc)
+
+    def revise():
+        try:
+            requirements.revise(version.requirement_id, RequirementUpdate(title="New"))
+        except Exception as exc:
+            errors.append(exc)
+
+    event.listen(db.engine, "before_cursor_execute", pause_link)
+    try:
+        linker = threading.Thread(target=create_link)
+        linker.start()
+        assert paused.wait(timeout=5)
+        reviser = threading.Thread(target=revise)
+        reviser.start()
+        time.sleep(0.15)
+        release.set()
+        linker.join(timeout=5)
+        reviser.join(timeout=5)
+        assert not linker.is_alive() and not reviser.is_alive() and not errors
+        assert scenarios.get_link(result[0].id).status == "stale"
+    finally:
+        release.set()
+        event.remove(db.engine, "before_cursor_execute", pause_link)
+
+
+def test_requirement_search_deduplicates_scene_after_relink(repos, tmp_path):
+    _, requirements, scenarios, _ = repos
+    first = requirements.create(RequirementCreate(code="R-7", title="Link"))
+    spec = ScenarioSpec.model_validate(spec_data())
+    scene = scenarios.create_version(uuid4(), spec, bundle_at(tmp_path / "b", spec))
+    scenarios.link(first.id, scene.id)
+    second = requirements.revise(first.requirement_id, RequirementUpdate(title="Relink"))
+    scenarios.link(second.id, scene.id)
+    assert [row.id for row in scenarios.search(requirement_id=first.requirement_id)] == [scene.id]
+
+
+def test_historical_scene_does_not_regress_template_catalog(repos, tmp_path):
+    db, _, _, _ = repos
+    registry = ScenarioRegistry()
+    registry.register(BuiltinScenarioType("cut_in", "1.0"))
+    registry.register(BuiltinScenarioType("cut_in", "2.0"))
+    scenarios = ScenarioRepository(db, registry=registry)
+    latest = ScenarioSpec.model_validate(spec_data(template_version="2.0"))
+    historical = ScenarioSpec.model_validate(spec_data(template_version="1.0"))
+    scenarios.create_version(uuid4(), latest, bundle_at(tmp_path / "b2", latest))
+    scenarios.create_version(uuid4(), historical, bundle_at(tmp_path / "b1", historical))
+    with db.session() as session:
+        assert session.query(ScenarioTemplate).filter_by(template_id="cut_in").one().current_version == "2.0"
