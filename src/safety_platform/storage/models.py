@@ -136,6 +136,7 @@ class SimulationRun(Base):
     scenario_version_id: Mapped[UUID] = mapped_column(ForeignKey("scenario_versions.id"), nullable=False, index=True)
     status: Mapped[str] = mapped_column(String(20), nullable=False)
     trajectory_path: Mapped[str] = mapped_column(Text, nullable=False)
+    trajectory_sha256: Mapped[str | None] = mapped_column(String(64))
     seed: Mapped[int] = mapped_column(Integer, nullable=False)
     policy_version: Mapped[str] = mapped_column(String(100), nullable=False)
     metrics_version: Mapped[str] = mapped_column(String(100), nullable=False)

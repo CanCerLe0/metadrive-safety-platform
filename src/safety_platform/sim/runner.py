@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import hashlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,7 +19,7 @@ from PIL import Image
 from safety_platform.config import VAR_DIR
 from safety_platform.domain.registry import DEFAULT_REGISTRY, ScenarioRegistry
 from safety_platform.domain.spec import ScenarioSpec
-from safety_platform.sim.bundle import verify_bundle
+from safety_platform.sim.bundle import MANIFEST_FILE, verify_bundle
 from safety_platform.sim.frames import FrameSink, pace_to_deadline
 from safety_platform.sim.metrics import METRICS_VERSION, SafetyMetrics, VehicleState
 from safety_platform.sim.policy import PolicyConfig, RulePolicy
@@ -45,6 +46,7 @@ class RunOutcome:
     metadrive_version: str
     metadrive_sha: str
     scene_id: str
+    bundle_manifest_sha256: str | None = None
 
 
 def _vehicle_state(vehicle) -> VehicleState:
@@ -218,4 +220,5 @@ def run_bundle(
         seed=seed, policy_version=policy.version, metrics_version=METRICS_VERSION,
         metadrive_version=manifest.metadrive_version, metadrive_sha=manifest.metadrive_sha,
         scene_id=manifest.scene_id,
+        bundle_manifest_sha256=hashlib.sha256((Path(bundle_dir) / MANIFEST_FILE).read_bytes()).hexdigest(),
     )

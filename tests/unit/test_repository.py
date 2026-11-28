@@ -1,10 +1,12 @@
 """Version and evidence contracts at the SQLite boundary."""
 
+from dataclasses import replace
 from pathlib import Path
 import hashlib
 import json
 import threading
 import time
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -49,10 +51,11 @@ def bundle_at(path: Path, spec: ScenarioSpec) -> NativeBundle:
     return NativeBundle(path, spec.fingerprint(), *(path / name for name in names))
 
 
-def outcome_at(path: Path, spec: ScenarioSpec, *, ttc: float = 0.8) -> RunOutcome:
+def outcome_at(path: Path, spec: ScenarioSpec, manifest_sha256: str | None = None, *, ttc: float = 0.8) -> RunOutcome:
     path.write_text('{"steps": []}')
     return RunOutcome("completed", path, False, False, True, ttc, True, None, True,
-                      "horizon", 100, 0, 0.0, 42, "rule-1", "ttc-1", "0.4.3", "abc", spec.fingerprint())
+                      "horizon", 100, 0, 0.0, 42, "rule-1", "ttc-1", "0.4.3", "abc",
+                      spec.fingerprint(), manifest_sha256)
 
 
 def test_revision_preserves_old_evidence_and_marks_link_stale(repos, tmp_path):
@@ -63,7 +66,7 @@ def test_revision_preserves_old_evidence_and_marks_link_stale(repos, tmp_path):
     scenario_id = uuid4()
     old_scene_version = scenarios.create_version(scenario_id, spec, bundle_at(tmp_path / "b1", spec))
     link = scenarios.link(old_version.id, old_scene_version.id)
-    old_run = runs.save(outcome_at(tmp_path / "track.json", spec), old_scene_version.id)
+    old_run = runs.save(outcome_at(tmp_path / "track.json", spec, old_scene_version.manifest_sha256), old_scene_version.id)
     new_version = requirements.revise(old_version.requirement_id, RequirementUpdate(title="Avoid dangerous cut-in"))
     assert old_version.id != new_version.id
     assert old_version.version == 1 and new_version.version == 2
@@ -84,7 +87,7 @@ def test_manual_label_keeps_auto_label_and_reason(repos, tmp_path):
     _, _, scenarios, runs = repos
     spec = ScenarioSpec.model_validate(spec_data())
     scene = scenarios.create_version(uuid4(), spec, bundle_at(tmp_path / "b", spec))
-    run = runs.save(outcome_at(tmp_path / "track.json", spec), scene.id)
+    run = runs.save(outcome_at(tmp_path / "track.json", spec, scene.manifest_sha256), scene.id)
     original_auto_value = runs.get_label(run.id).auto_value
     assert original_auto_value == "unsafe"
     label = runs.set_safety_label(run.id, SafetyLabelInput(value="safe", operator="reviewer", reason="Reviewed trajectory"))
@@ -113,7 +116,7 @@ def test_completed_run_and_scenario_version_cannot_be_overwritten(repos, tmp_pat
     db, _, scenarios, runs = repos
     spec = ScenarioSpec.model_validate(spec_data())
     scene = scenarios.create_version(uuid4(), spec, bundle_at(tmp_path / "b", spec))
-    run = runs.save(outcome_at(tmp_path / "track.json", spec), scene.id)
+    run = runs.save(outcome_at(tmp_path / "track.json", spec, scene.manifest_sha256), scene.id)
     with pytest.raises(InvalidRequestError):
         with db.session() as session:
             session.get(type(scene), scene.id).spec_json = "{}"
@@ -130,10 +133,25 @@ def test_combined_run_query_filters_requirement_scene_label_and_metric(repos, tm
     spec = ScenarioSpec.model_validate(spec_data())
     scene = scenarios.create_version(uuid4(), spec, bundle_at(tmp_path / "b", spec))
     scenarios.link(requirement.id, scene.id)
-    run = runs.save(outcome_at(tmp_path / "track.json", spec), scene.id)
+    run = runs.save(outcome_at(tmp_path / "track.json", spec, scene.manifest_sha256), scene.id)
     assert [row.id for row in runs.search(requirement_id=requirement.requirement_id,
                                            scenario_id=scene.scenario_id, label="unsafe", max_ttc=1.0)] == [run.id]
     assert runs.search(requirement_id=requirement.requirement_id, min_ttc=2.0) == []
+
+
+def test_combined_run_query_filters_collision_and_out_of_road(repos, tmp_path):
+    _, requirements, scenarios, runs = repos
+    requirement = requirements.create(RequirementCreate(code="R-3B", title="Incident search"))
+    spec = ScenarioSpec.model_validate(spec_data())
+    scene = scenarios.create_version(uuid4(), spec, bundle_at(tmp_path / "b", spec))
+    scenarios.link(requirement.id, scene.id)
+    incident = runs.save(replace(outcome_at(tmp_path / "incident.json", spec, scene.manifest_sha256),
+                                 collision=True, out_of_road=True), scene.id)
+    normal = runs.save(outcome_at(tmp_path / "normal.json", spec, scene.manifest_sha256, ttc=4.0), scene.id)
+    common = {"requirement_id": requirement.requirement_id, "scenario_id": scene.scenario_id}
+    assert [row.id for row in runs.search(**common, collision=True, out_of_road=True, max_ttc=1.0)] == [incident.id]
+    assert [row.id for row in runs.search(**common, collision=False, out_of_road=False, min_ttc=2.0)] == [normal.id]
+    assert runs.search(**common, collision=True, out_of_road=False) == []
 
 
 def test_migration_blocks_direct_evidence_overwrite(tmp_path, monkeypatch):
@@ -148,7 +166,7 @@ def test_migration_blocks_direct_evidence_overwrite(tmp_path, monkeypatch):
     requirement = requirements.create(RequirementCreate(code="R-4", title="Immutable"))
     spec = ScenarioSpec.model_validate(spec_data())
     scene = scenarios.create_version(uuid4(), spec, bundle_at(tmp_path / "b", spec))
-    run = runs.save(outcome_at(tmp_path / "track.json", spec), scene.id)
+    run = runs.save(outcome_at(tmp_path / "track.json", spec, scene.manifest_sha256), scene.id)
     with db.engine.begin() as connection:
         with pytest.raises(Exception, match="immutable"):
             connection.execute(text("UPDATE requirement_versions SET title='changed' WHERE id=:id"),
@@ -180,6 +198,20 @@ def test_create_version_rejects_incomplete_bundle(repos, tmp_path):
         scenarios.create_version(uuid4(), spec, bundle)
 
 
+def test_archived_scene_detects_rehashed_native_bundle(repos, tmp_path):
+    _, _, scenarios, _ = repos
+    spec = ScenarioSpec.model_validate(spec_data())
+    bundle = bundle_at(tmp_path / "b", spec)
+    scene = scenarios.create_version(uuid4(), spec, bundle)
+    assert scenarios.verified_bundle_path(scene.id) == bundle.directory
+    bundle.scene_path.write_bytes(b"replacement native data")
+    manifest = json.loads(bundle.manifest_path.read_text())
+    manifest["files"][bundle.scene_path.name] = hashlib.sha256(bundle.scene_path.read_bytes()).hexdigest()
+    bundle.manifest_path.write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match="archived manifest"):
+        scenarios.verified_bundle_path(scene.id)
+
+
 def test_run_cannot_be_attributed_to_another_scene(repos, tmp_path):
     _, _, scenarios, runs = repos
     original = ScenarioSpec.model_validate(spec_data())
@@ -188,6 +220,34 @@ def test_run_cannot_be_attributed_to_another_scene(repos, tmp_path):
     wrong_scene = scenarios.create_version(uuid4(), other, bundle_at(tmp_path / "b2", other))
     with pytest.raises(ValueError, match="scene"):
         runs.save(outcome_at(tmp_path / "track.json", original), wrong_scene.id)
+
+
+def test_run_rejects_a_different_native_bundle_with_same_spec(repos, tmp_path):
+    _, _, scenarios, runs = repos
+    spec = ScenarioSpec.model_validate(spec_data())
+    saved = bundle_at(tmp_path / "saved", spec)
+    scene = scenarios.create_version(uuid4(), spec, saved)
+    alternate = bundle_at(tmp_path / "alternate", spec)
+    alternate.scene_path.write_bytes(b"different native replay")
+    manifest = json.loads(alternate.manifest_path.read_text())
+    manifest["files"][alternate.scene_path.name] = hashlib.sha256(alternate.scene_path.read_bytes()).hexdigest()
+    alternate.manifest_path.write_text(json.dumps(manifest))
+    outcome = SimpleNamespace(**outcome_at(tmp_path / "track.json", spec).__dict__)
+    outcome.bundle_manifest_sha256 = hashlib.sha256(alternate.manifest_path.read_bytes()).hexdigest()
+    with pytest.raises(ValueError, match="bundle manifest"):
+        runs.save(outcome, scene.id)
+
+
+def test_archived_trajectory_detects_replacement(repos, tmp_path):
+    _, _, scenarios, runs = repos
+    spec = ScenarioSpec.model_validate(spec_data())
+    scene = scenarios.create_version(uuid4(), spec, bundle_at(tmp_path / "b", spec))
+    trajectory = tmp_path / "track.json"
+    run = runs.save(outcome_at(trajectory, spec, scene.manifest_sha256), scene.id)
+    assert runs.verified_trajectory_path(run.id) == trajectory
+    trajectory.write_text('{"steps": ["rewritten"]}')
+    with pytest.raises(ValueError, match="trajectory"):
+        runs.verified_trajectory_path(run.id)
 
 
 def test_concurrent_revision_cannot_leave_old_link_current(repos, tmp_path):

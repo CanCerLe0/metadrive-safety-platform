@@ -10,7 +10,7 @@ from sqlalchemy import select
 
 from safety_platform.domain.registry import DEFAULT_REGISTRY, ScenarioRegistry
 from safety_platform.domain.spec import ScenarioSpec
-from safety_platform.sim.bundle import NativeBundle, verify_bundle
+from safety_platform.sim.bundle import MANIFEST_FILE, NativeBundle, verify_bundle
 from safety_platform.sim.runner import RunOutcome
 from safety_platform.storage.db import Database
 from safety_platform.storage.models import (
@@ -18,6 +18,32 @@ from safety_platform.storage.models import (
     RequirementUpdate, RequirementVersion, SafetyLabel, SafetyLabelInput, Scenario,
     ScenarioTemplate, ScenarioTraceResult, ScenarioVersion, SimulationRun, TraceResult,
 )
+
+
+class EvidenceIntegrityError(ValueError):
+    """An archived scene or trajectory differs from its stored digest."""
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _verify_archived_bundle(scene: ScenarioVersion) -> Path:
+    directory = Path(scene.bundle_path)
+    try:
+        actual = _sha256_file(directory / MANIFEST_FILE)
+    except OSError as exc:
+        raise EvidenceIntegrityError("archived manifest is missing") from exc
+    if actual != scene.manifest_sha256:
+        raise EvidenceIntegrityError("archived manifest has changed")
+    manifest = verify_bundle(directory)
+    if manifest.scene_id != scene.fingerprint:
+        raise EvidenceIntegrityError("archived bundle belongs to another scene")
+    return directory
 
 
 class RequirementRepository:
@@ -148,6 +174,14 @@ class ScenarioRepository:
             session.commit()
             return version
 
+    def verified_bundle_path(self, scenario_version_id: UUID) -> Path:
+        """Return a stored bundle only after its archived digest and files pass verification."""
+        with self.db.session() as session:
+            scene = session.get(ScenarioVersion, scenario_version_id)
+            if scene is None:
+                raise KeyError(scenario_version_id)
+            return _verify_archived_bundle(scene)
+
     def link(self, requirement_version_id: UUID, scenario_version_id: UUID) -> RequirementScenarioLink:
         with self.db.write_session() as session:
             requirement = session.get(RequirementVersion, requirement_version_id)
@@ -247,8 +281,16 @@ class RunRepository:
                 raise KeyError(scenario_version_id)
             if outcome.scene_id != scene.fingerprint:
                 raise ValueError("run scene does not match scenario version")
+            if outcome.bundle_manifest_sha256 != scene.manifest_sha256:
+                raise EvidenceIntegrityError("run bundle manifest differs from archived version")
+            _verify_archived_bundle(scene)
+            try:
+                trajectory_hash = _sha256_file(Path(outcome.trajectory_path))
+            except OSError as exc:
+                raise EvidenceIntegrityError("trajectory file is missing") from exc
             run = SimulationRun(scenario_version_id=scenario_version_id, status=outcome.status,
-                trajectory_path=str(outcome.trajectory_path), seed=outcome.seed,
+                trajectory_path=str(outcome.trajectory_path), trajectory_sha256=trajectory_hash,
+                seed=outcome.seed,
                 policy_version=outcome.policy_version, metrics_version=outcome.metrics_version,
                 metadrive_version=outcome.metadrive_version, metadrive_sha=outcome.metadrive_sha,
                 collision=outcome.collision, out_of_road=outcome.out_of_road,
@@ -276,6 +318,20 @@ class RunRepository:
             if result is None:
                 raise KeyError(run_id)
             return result
+
+    def verified_trajectory_path(self, run_id: UUID) -> Path:
+        """Return a trajectory only when its content matches the saved run."""
+        run = self.get(run_id)
+        path = Path(run.trajectory_path)
+        if run.trajectory_sha256 is None or path.is_symlink():
+            raise EvidenceIntegrityError("trajectory digest is unavailable or path is unsafe")
+        try:
+            actual = _sha256_file(path)
+        except OSError as exc:
+            raise EvidenceIntegrityError("trajectory file is missing") from exc
+        if actual != run.trajectory_sha256:
+            raise EvidenceIntegrityError("trajectory has changed")
+        return path
 
     def get_label(self, run_id: UUID) -> SafetyLabel:
         with self.db.session() as session:
@@ -310,7 +366,8 @@ class RunRepository:
 
     def search(self, *, requirement_id: UUID | None = None, scenario_id: UUID | None = None,
                label: str | None = None, min_ttc: float | None = None,
-               max_ttc: float | None = None) -> list[SimulationRun]:
+               max_ttc: float | None = None, collision: bool | None = None,
+               out_of_road: bool | None = None) -> list[SimulationRun]:
         with self.db.session() as session:
             statement = select(SimulationRun)
             if scenario_id is not None or requirement_id is not None:
@@ -326,6 +383,10 @@ class RunRepository:
                 statement = statement.where(SimulationRun.min_ttc >= min_ttc)
             if max_ttc is not None:
                 statement = statement.where(SimulationRun.min_ttc <= max_ttc)
+            if collision is not None:
+                statement = statement.where(SimulationRun.collision == collision)
+            if out_of_road is not None:
+                statement = statement.where(SimulationRun.out_of_road == out_of_road)
             rows = list(session.scalars(statement.distinct().order_by(SimulationRun.created_at)))
             if label is not None:
                 selected = {item.run_id for item in _latest_labels(session, [row.id for row in rows]) if item.value == label}

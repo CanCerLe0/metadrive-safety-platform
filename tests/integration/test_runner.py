@@ -25,6 +25,7 @@ def runner_bundle(tmp_path_factory):
 def test_runner_replay_same_seed(runner_bundle):
     a = run_bundle(runner_bundle.directory, PolicyConfig(), seed=42)
     b = run_bundle(runner_bundle.directory, PolicyConfig(), seed=42)
+    assert a.bundle_manifest_sha256 == hashlib.sha256(runner_bundle.manifest_path.read_bytes()).hexdigest()
     assert a.status == b.status == "completed"
     assert abs(a.min_ttc - b.min_ttc) < 1e-6
     assert a.steps == b.steps
