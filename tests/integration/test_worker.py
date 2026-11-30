@@ -1,4 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
+import os
+import subprocess
+import sys
 from threading import Event
 
 import pytest
@@ -82,3 +85,41 @@ def test_stop_requested_between_replay_and_evidence_commit(tmp_path, monkeypatch
         detail = client.get(path).json()
         assert detail["status"] == "stopped" and detail["min_ttc"] is None
         assert not (tmp_path / "runs" / run["id"]).exists()
+
+
+def test_cli_sigint_during_panda_task_step_finishes_job(tmp_path):
+    app = create_app(tmp_path)
+    with TestClient(app) as client:
+        scene = client.post("/api/scenarios", json=spec_data()).json()
+        job = client.post("/api/runs", json={"scenario_version_id": scene["id"]}).json()
+
+        script = """
+import signal
+import sys
+from direct.task.TaskManagerGlobal import taskMgr
+from safety_platform.cli import main
+
+original_yield = taskMgr.doYield
+sent = False
+
+def interrupt_during_yield(*args):
+    global sent
+    if not sent:
+        sent = True
+        signal.raise_signal(signal.SIGINT)
+    return original_yield(*args)
+
+taskMgr.doYield = interrupt_during_yield
+sys.argv = ["safety-platform", "worker"]
+raise SystemExit(main())
+"""
+        environment = os.environ.copy()
+        environment["SAFETY_PLATFORM_VAR"] = str(tmp_path)
+        environment.pop("SAFETY_PLATFORM_DB", None)
+        result = subprocess.run(
+            [sys.executable, "-c", script], env=environment, capture_output=True, text=True, timeout=30,
+        )
+        assert result.returncode == 0, result.stderr[-3000:]
+        detail = client.get(f"/api/runs/{job['id']}").json()
+        assert detail["status"] == "stopped"
+        assert detail["termination_reason"] == "stop_requested"
