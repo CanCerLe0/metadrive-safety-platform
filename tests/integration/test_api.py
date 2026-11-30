@@ -59,6 +59,59 @@ def test_requirement_to_run_trace_api(tmp_path):
         assert damaged.status_code == 409 and damaged.json()["error"]["code"] == "evidence_integrity"
 
 
+def test_trace_verification_requires_a_new_run_and_an_intact_trajectory(tmp_path):
+    app = create_app(tmp_path)
+    worker = Worker(app.state.platform)
+    with TestClient(app) as client:
+        req = client.post("/api/requirements", json={"code": "RETEST-1", "title": "Initial requirement"}).json()
+        scene = client.post("/api/scenarios", json=spec_data()).json()
+        paths = (f"/api/trace/requirements/{req['requirement_id']}",
+                 f"/api/trace/scenarios/{scene['scenario_id']}")
+
+        def link(version):
+            response = client.post("/api/scenarios/links", json={
+                "requirement_version_id": version["id"], "scenario_version_id": scene["id"],
+            })
+            assert response.status_code == 201
+            return response.json()["id"]
+
+        def enqueue():
+            response = client.post("/api/runs", json={"scenario_version_id": scene["id"]})
+            assert response.status_code == 202
+            return response.json()["run_id"]
+
+        def assert_statuses(expected):
+            for path in paths:
+                response = client.get(path)
+                assert response.status_code == 200
+                assert {row["id"]: row.get("verification_status")
+                        for row in response.json()["links"]} == expected
+
+        old_link = link(req)
+        enqueue()
+        assert worker.run_once()
+        assert_statuses({old_link: "verified"})
+
+        revised = client.patch(f"/api/requirements/{req['requirement_id']}", json={"title": "Revised"}).json()
+        enqueue()  # A run queued before the new link is not a retest of that link.
+        new_link = link(revised)
+        assert worker.run_once()
+        assert_statuses({old_link: "pending", new_link: "pending"})
+
+        retest = enqueue()
+        assert worker.run_once()
+        assert_statuses({old_link: "pending", new_link: "verified"})
+
+        trajectory = tmp_path / "runs" / retest / "trajectory.json"
+        intact = trajectory.read_bytes()
+        trajectory.write_bytes(b"[]")
+        assert_statuses({old_link: "pending", new_link: "unavailable"})
+        trajectory.unlink()
+        assert_statuses({old_link: "pending", new_link: "unavailable"})
+        trajectory.write_bytes(intact)
+        assert_statuses({old_link: "pending", new_link: "verified"})
+
+
 def test_no_public_pickle_import(tmp_path, monkeypatch):
     with TestClient(create_app(tmp_path)) as client:
         scene = client.post("/api/scenarios", json=spec_data()).json()

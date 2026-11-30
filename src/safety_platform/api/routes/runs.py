@@ -128,7 +128,7 @@ def _latest_frame(path, previous):
             stamp = (metadata.st_ino, metadata.st_mtime_ns)
             return (stamp, frame.read()) if stamp != previous else (previous, None)
     except FileNotFoundError:
-        return previous, None
+        return None, None
 
 
 @router.websocket("/runs/{identifier}/frames")
@@ -159,7 +159,8 @@ async def frames(websocket: WebSocket, identifier: str):
             if frame is not None:
                 await websocket.send_bytes(frame)
             if job.status in TERMINAL_STATUSES:
-                await websocket.close(code=1000)
+                # Confirm that the last image sent on this connection is the retained terminal frame.
+                await websocket.close(code=1000, reason="terminal_frame" if stamp is not None else "")
                 return
             try:
                 message = await asyncio.wait_for(websocket.receive(), timeout=0.10)

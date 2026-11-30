@@ -47,13 +47,15 @@ def test_frames_are_run_scoped_and_retained_for_reconnect(tmp_path):
             with pytest.raises(WebSocketDisconnect) as exc:
                 stream.receive_bytes()
             assert exc.value.code == 1000
+            assert exc.value.reason == "terminal_frame"
         with platform.db.write_session() as session:
             job = session.get(RunJob, UUID(visual["id"]))
             job.finished_at = datetime.now(timezone.utc) - timedelta(minutes=2)
             session.commit()
         assert latest_path.exists()
-        with client.websocket_connect(f"{run}/frames") as stream, pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect(f"{run}/frames") as stream, pytest.raises(WebSocketDisconnect) as expired:
             stream.receive_bytes()
+        assert expired.value.reason == ""
         assert worker.run_once()  # The unrelated headless run was still queued.
         assert not latest_path.exists()
         with client.websocket_connect(f"{run}/frames") as stream, pytest.raises(WebSocketDisconnect):

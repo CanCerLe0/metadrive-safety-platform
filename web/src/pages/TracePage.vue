@@ -13,12 +13,13 @@ const links = computed(() => requirement.value?.links ?? scenario.value?.links ?
 const options = ref<{ requirements: Requirement[]; scenarios: Scene[] }>({ requirements: [], scenarios: [] })
 const loading = ref(true)
 const error = ref('')
-const verifiedVersions = computed(() => new Set(runs.value
-  .filter(run => run.status === 'completed' && run.valid && run.trajectory_sha256)
-  .map(run => run.scenario_version_id)))
+const verification = {
+  pending: { label: '待复验', tone: 'pending', reason: '等待关联后完成可复验运行' },
+  verified: { label: '已验证', tone: 'safe', reason: '关联后已有通过轨迹完整性校验的有效运行' },
+  unavailable: { label: '证据不可用', tone: 'failed', reason: '归档轨迹无法读取或完整性校验失败' },
+}
 const matchedRequirement = (link: Link) => scenario.value?.requirements.find(item => item.id === link.requirement_version_id)
 const matchedScene = (link: Link) => requirement.value?.scenes.find(item => item.id === link.scenario_version_id)
-const verified = (link: Link) => link.status === 'current' && verifiedVersions.value.has(link.scenario_version_id)
 
 onMounted(async () => {
   try {
@@ -79,8 +80,8 @@ onMounted(async () => {
             <td v-else-if="scenario"><a :href="`#/scenarios/${scenario.scenario.scenario_id}/versions/${link.scenario_version_id}`">
               {{ link.scenario_version_id === scenario.scenario.id ? `v${scenario.scenario.version}` : `历史版本 ${shortId(link.scenario_version_id)}` }}</a></td>
             <td v-else class="mono">{{ link.scenario_version_id }}</td>
-            <td><span class="tag" :data-state="verified(link) ? 'safe' : 'pending'">{{ verified(link) ? '已验证' : '待复验' }}</span></td>
-            <td>{{ link.status === 'stale' ? '需求或场景版本已变更' : verified(link) ? '关联版本已有可复验的有效运行' : '等待关联版本的可复验运行' }}</td>
+            <td><span class="tag" :data-state="verification[link.verification_status].tone">{{ verification[link.verification_status].label }}</span></td>
+            <td>{{ link.status === 'stale' ? '需求或场景版本已变更' : verification[link.verification_status].reason }}</td>
           </tr></tbody></table>
       </div>
       <div v-if="!links.length" class="empty">暂无关联版本</div>

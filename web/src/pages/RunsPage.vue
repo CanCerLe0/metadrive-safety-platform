@@ -25,6 +25,7 @@ const actionError = ref('')
 const loading = ref(true)
 const stopping = ref(false)
 const frame = ref('')
+const terminalFrame = ref(false)
 const stream = ref<'connecting' | 'connected' | 'retrying' | 'closed'>('connecting')
 const trajectory = ref<Trajectory>()
 const trajectoryError = ref('')
@@ -42,6 +43,7 @@ let hidden = false
 let stopRevision = 0
 let evidenceRequested = false
 let reconnectDelay = 500
+let terminalAttempted = false
 
 function releaseFrame() {
   if (frame.value) URL.revokeObjectURL(frame.value)
@@ -54,10 +56,18 @@ function closeFrames() {
   socket = undefined
   connection?.close()
   releaseFrame()
+  terminalFrame.value = false
+  terminalAttempted = false
 }
 
 function connect() {
-  if (disposed || hidden || socket || !run.value?.visualize || result) return
+  const detail = run.value
+  if (disposed || hidden || socket || !detail?.visualize || result || terminalFrame.value) return
+  if (!active(detail)) {
+    if (terminalAttempted) return
+    terminalAttempted = true
+  }
+  let receivedFrame = false
   const retry = () => {
     socket = undefined
     if (run.value && active(run.value)) {
@@ -73,10 +83,13 @@ function connect() {
         } catch {
           // A failed status request should not prevent a stream retry.
         }
-        if (run.value && active(run.value)) connect()
+        connect()
       }, reconnectDelay)
       reconnectDelay = Math.min(reconnectDelay * 2, 4000)
-    } else stream.value = 'closed'
+    } else {
+      stream.value = 'closed'
+      connect()
+    }
   }
   try {
     const connection = new WebSocket(api.frames(id))
@@ -88,11 +101,19 @@ function connect() {
     }
     connection.onmessage = (event: MessageEvent) => {
       if (connection !== socket || !(event.data instanceof Blob)) return
+      receivedFrame = true
       reconnectDelay = 500
       releaseFrame()
       frame.value = URL.createObjectURL(new Blob([event.data], { type: 'image/jpeg' }))
     }
-    connection.onclose = () => { if (connection === socket) retry() }
+    connection.onclose = event => {
+      if (connection !== socket) return
+      if (receivedFrame && event.wasClean && event.code === 1000 && event.reason === 'terminal_frame') {
+        socket = undefined
+        terminalFrame.value = true
+        stream.value = 'closed'
+      } else retry()
+    }
     connection.onerror = () => {
       // Browsers emit close after a connection error.
       if (connection === socket && run.value && active(run.value)) stream.value = 'retrying'
@@ -114,11 +135,13 @@ async function loadResult() {
 }
 
 function updateRun(data: Run) {
+  // A reconnect probe and a status poll can resolve out of order.
+  if (run.value && !active(run.value) && active(data)) return
   run.value = data
   if (!active(data)) {
     clearTimeout(reconnectTimer)
-    if (!socket) stream.value = 'closed'
     if (result) void loadResult()
+    else connect()
   }
 }
 
@@ -267,7 +290,8 @@ onUnmounted(() => {
     <section v-if="run.visualize && !result" class="panel live-panel">
       <div class="live-heading"><h2>实时俯视画面</h2>
         <span data-testid="frame-status" class="frame-status" role="status" :data-stream="stream">
-          <template v-if="!active(run)">{{ frame ? '末帧' : '运行已结束' }}</template>
+          <template v-if="terminalFrame">末帧</template>
+          <template v-else-if="!active(run)">{{ frame ? '最后收到的画面' : '运行已结束' }}</template>
           <template v-else-if="stream === 'retrying'">画面连接中断，正在重连</template>
           <template v-else-if="stream === 'connected'">{{ frame ? '已连接 · 实时' : '已连接 · 等待帧' }}</template>
           <template v-else>正在连接</template>

@@ -29,7 +29,7 @@ class TestSocket extends EventTarget {
   static connections: TestSocket[] = []
   onopen: (() => void) | null = null
   onmessage: ((event: MessageEvent) => void) | null = null
-  onclose: (() => void) | null = null
+  onclose: ((event: CloseEvent) => void) | null = null
   onerror: (() => void) | null = null
   close = vi.fn()
 
@@ -45,6 +45,7 @@ let savedScenes: typeof scene[]
 let run: Record<string, unknown> | undefined
 let labelHistoryFails: boolean
 let linkStatus: 'current' | 'stale' | undefined
+let verificationStatus: 'pending' | 'verified' | 'unavailable' | undefined
 let requests: { path: string; method: string; body?: unknown }[]
 let createObjectURL: ReturnType<typeof vi.fn>
 let revokeObjectURL: ReturnType<typeof vi.fn>
@@ -69,6 +70,7 @@ beforeEach(() => {
   savedRequirements = []
   savedScenes = []
   linkStatus = undefined
+  verificationStatus = undefined
   labelHistoryFails = false
   TestSocket.connections = []
   requests = []
@@ -126,7 +128,9 @@ beforeEach(() => {
     if (path === '/api/trace/requirements/req-1' || path === '/api/trace/scenarios/scene-1') return json({
       requirement, requirements: [requirement], scenario: scene, scenes: savedScenes, runs: run ? [run] : [],
       links: linkStatus ? [{ id: 'link-1', requirement_version_id: requirement.id,
-        scenario_version_id: scene.id, status: linkStatus }] : [],
+        scenario_version_id: scene.id, status: linkStatus,
+        verification_status: verificationStatus ?? (linkStatus === 'current' && run?.valid ? 'verified' : 'pending'),
+      }] : [],
     })
     throw new Error(`Unexpected request: ${method} ${path}`)
   }))
@@ -180,7 +184,7 @@ describe('Task 7 需求与仿真证据闭环', () => {
     socket.onmessage?.(new MessageEvent('message', { data: new Blob(['jpeg']) }))
     await flushPromises()
     expect(app.get('img[alt="MetaDrive 实时俯视画面"]').attributes('src')).toBe('blob:real-frame')
-    socket.onclose?.()
+    socket.onclose?.(new CloseEvent('close', { code: 1006 }))
     await flushPromises()
     expect(app.text()).toContain('正在重连')
     await vi.waitFor(() => expect(TestSocket.connections).toHaveLength(2), { timeout: 2000 })
@@ -222,6 +226,46 @@ describe('Task 7 需求与仿真证据闭环', () => {
       scenario_version_id: scene.id, visualize: false,
     } })
     expect(TestSocket.connections).toHaveLength(0)
+  })
+
+  it.each([['pending', '待复验'], ['unavailable', '证据不可用']] as const)(
+    '使用追溯服务判定 %s，即使该场景已有运行', async (status, label) => {
+      run = finishedRun
+      linkStatus = 'current'
+      verificationStatus = status
+      open('#/trace/requirements/req-1')
+      app = mount(App)
+      await flushPromises()
+      expect(app.text()).toContain(label)
+      expect(app.text()).not.toContain('已验证')
+    },
+  )
+
+  it.each([true, false])('终态重连只把服务端确认的画面显示为末帧 (%s)', async hasRetainedFrame => {
+    run = initialRun
+    createObjectURL.mockReturnValueOnce('blob:before-disconnect').mockReturnValueOnce('blob:terminal')
+    open('#/runs/run-007')
+    app = mount(App)
+    await flushPromises()
+    const first = TestSocket.connections[0]
+    first.onmessage?.(new MessageEvent('message', { data: new Blob(['earlier JPEG']) }))
+    await flushPromises()
+    first.onclose?.(new CloseEvent('close', { code: 1006 }))
+    run = finishedRun
+    await vi.waitFor(() => expect(TestSocket.connections).toHaveLength(2))
+    expect(app.get('[data-testid="frame-status"]').text()).toBe('最后收到的画面')
+    expect(app.get('img').attributes('src')).toBe('blob:before-disconnect')
+
+    const terminal = TestSocket.connections[1]
+    expect(terminal.url).toBe(first.url)
+    if (hasRetainedFrame) terminal.onmessage?.(new MessageEvent('message', { data: new Blob(['terminal JPEG']) }))
+    terminal.onclose?.(new CloseEvent('close', {
+      code: 1000, wasClean: true, reason: hasRetainedFrame ? 'terminal_frame' : '',
+    }))
+    await flushPromises()
+    expect(app.get('[data-testid="frame-status"]').text()).toBe(hasRetainedFrame ? '末帧' : '最后收到的画面')
+    expect(app.get('img').attributes('src')).toBe(hasRetainedFrame ? 'blob:terminal' : 'blob:before-disconnect')
+    expect(TestSocket.connections).toHaveLength(2)
   })
 
   it('保留旧模板版本的规格和导出入口', async () => {

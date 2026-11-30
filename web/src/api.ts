@@ -122,16 +122,20 @@ export interface Link {
   status: 'current' | 'stale'
 }
 
+export interface TraceLink extends Link {
+  verification_status: 'pending' | 'verified' | 'unavailable'
+}
+
 export interface RequirementTrace {
   requirement: Requirement
-  links: Link[]
+  links: TraceLink[]
   scenes: Scene[]
   runs: Run[]
 }
 
 export interface SceneTrace {
   scenario: Scene
-  links: Link[]
+  links: TraceLink[]
   requirements: Requirement[]
   runs: Run[]
 }
