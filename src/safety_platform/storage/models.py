@@ -137,6 +137,8 @@ class SimulationRun(Base):
     status: Mapped[str] = mapped_column(String(20), nullable=False)
     trajectory_path: Mapped[str] = mapped_column(Text, nullable=False)
     trajectory_sha256: Mapped[str | None] = mapped_column(String(64))
+    source: Mapped[str] = mapped_column(String(30), default="generated", nullable=False)
+    public_clip_id: Mapped[str | None] = mapped_column(String(200))
     seed: Mapped[int] = mapped_column(Integer, nullable=False)
     policy_version: Mapped[str] = mapped_column(String(100), nullable=False)
     metrics_version: Mapped[str] = mapped_column(String(100), nullable=False)
@@ -152,6 +154,25 @@ class SimulationRun(Base):
     termination_reason: Mapped[str] = mapped_column(String(100), nullable=False)
     steps: Mapped[int] = mapped_column(Integer, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class ModelTrainingJob(Base):
+    __tablename__ = "model_training_jobs"
+    __table_args__ = (Index("ix_model_training_jobs_status_created_at", "status", "created_at"),)
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_id)
+    status: Mapped[str] = mapped_column(String(20), default="queued", nullable=False)
+    run_ids_json: Mapped[list] = mapped_column(JSON, nullable=False)
+    frozen_scenario_ids_json: Mapped[list] = mapped_column(JSON, nullable=False)
+    config_json: Mapped[dict] = mapped_column(JSON, nullable=False)
+    metrics_json: Mapped[dict | None] = mapped_column(JSON)
+    covered_patterns_json: Mapped[list | None] = mapped_column(JSON)
+    artifact_path: Mapped[str | None] = mapped_column(Text)
+    artifact_sha256: Mapped[str | None] = mapped_column(String(64))
+    model_version: Mapped[str | None] = mapped_column(String(36))
+    training_digest: Mapped[str | None] = mapped_column(String(64))
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class RunJob(Base):

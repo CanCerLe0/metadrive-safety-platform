@@ -37,6 +37,7 @@ UV_CACHE_DIR="$PWD/.cache/uv" uv run --locked safety-platform worker
 - 向 `POST /api/runs` 提交 `scenario_version_id`。可视化运行附带 `"visualize": true`，随后用运行 ID 查询状态，并通过 `/api/runs/{id}/frames` 订阅二进制 JPEG。末帧默认保留 60 秒。
 - 场景版本可导出为 ZIP。Web 重建导入使用 `POST /api/scenarios/import`，请求体为 ZIP 原始字节，类型为 `application/zip`。
 - 将可信导出包解压到独立目录后，使用 `uv run --locked safety-platform run-bundle <目录>` 回放，或使用 `uv run --locked safety-platform import-bundle <目录>` 登记为新的场景版本。
+- 有足够的有效运行后，向 `POST /api/models/train` 提交 `frozen_scenario_ids`（预先固定的场景 ID 列表）、`seed` 和可选的 `max_iter_candidates`。worker 异步训练；用返回的 ID 查询 `GET /api/models/{id}`，查看状态、验证指标、覆盖范围和模型摘要。冻结测试指标留待最终实验报告。
 
 ## 启动网页
 
@@ -56,4 +57,5 @@ npm --prefix web run dev
 - [仿真器兼容性验证](docs/仿真器兼容性验证.md)
 - [功能可行性评估](docs/功能可行性评估.md)
 - [页面烟测记录](docs/页面烟测记录.md)
+- [风险模型卡模板](docs/风险模型卡模板.md)
 - [相似开源项目调研](docs/相似开源项目调研.md)

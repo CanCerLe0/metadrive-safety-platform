@@ -49,6 +49,8 @@ class RunOutcome:
     scene_id: str
     bundle_manifest_sha256: str | None = None
     trajectory_sha256: str | None = None
+    source: str = "generated"
+    public_clip_id: str | None = None
 
 
 def _vehicle_state(vehicle) -> VehicleState:

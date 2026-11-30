@@ -12,7 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from starlette.exceptions import HTTPException
 
 from safety_platform.api.common import APIError, error_response
-from safety_platform.api.routes import requirements, runs, scenarios, trace
+from safety_platform.api.routes import models, requirements, runs, scenarios, trace
 from safety_platform.api.scenario_archive import InvalidArchive
 from safety_platform.domain.registry import DEFAULT_REGISTRY, ScenarioRegistry, UnknownScenarioTypeError
 from safety_platform.jobs.repository import VisualRunBusy
@@ -38,7 +38,7 @@ def create_app(var_dir: Path | None = None, *, registry: ScenarioRegistry = DEFA
 
     app = FastAPI(title="MetaDrive Safety Platform", lifespan=lifespan)
     app.state.platform = platform
-    for router in (requirements.router, scenarios.router, runs.router, trace.router):
+    for router in (requirements.router, scenarios.router, runs.router, trace.router, models.router):
         app.include_router(router, prefix="/api")
 
     @app.exception_handler(APIError)

@@ -59,6 +59,7 @@ class Worker:
     def _recover(self) -> None:
         reap_snapshots(self.platform.snapshot_root)
         self.platform.jobs.recover()
+        self.platform.models.recover()
         for run_id in self.platform.jobs.unarchived_terminal_output_ids():
             output_dir = self.platform.var_dir / "runs" / str(run_id)
             if output_dir.is_symlink():
@@ -70,7 +71,15 @@ class Worker:
     def _execute_next(self) -> bool:
         job = self.platform.jobs.claim()
         if job is None:
-            return False
+            model_job = self.platform.models.claim()
+            if model_job is None:
+                return False
+            try:
+                self.platform.models.train(model_job)
+            except Exception:
+                logger.exception("Model training %s failed", model_job.id)
+                self.platform.models.fail(model_job.id, "training_failed")
+            return True
         output_dir = self.platform.var_dir / "runs" / str(job.id)
         next_cleanup = monotonic() + 5
 

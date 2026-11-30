@@ -315,6 +315,7 @@ class RunRepository:
                 raise EvidenceIntegrityError("trajectory differs from runner output")
             run = SimulationRun(scenario_version_id=scenario_version_id, status=outcome.status,
                 trajectory_path=str(outcome.trajectory_path), trajectory_sha256=outcome.trajectory_sha256,
+                source=outcome.source, public_clip_id=outcome.public_clip_id,
                 seed=outcome.seed,
                 policy_version=outcome.policy_version, metrics_version=outcome.metrics_version,
                 metadrive_version=outcome.metadrive_version, metadrive_sha=outcome.metadrive_sha,

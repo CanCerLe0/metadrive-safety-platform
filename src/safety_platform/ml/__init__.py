@@ -1,1 +1,1 @@
-"""Risk modeling and scenario selection."""
+"""Risk surrogate training from archived simulation evidence."""
