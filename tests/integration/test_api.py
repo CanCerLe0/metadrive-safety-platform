@@ -32,6 +32,8 @@ def test_requirement_to_run_trace_api(tmp_path):
         path = f"/api/runs/{run['id']}"
         detail = client.get(path).json()
         assert detail["status"] == "completed" and detail["sim_time_s"] > 0
+        assert detail["scenario_id"] == scene["scenario_id"]
+        assert detail["scenario_version"] == scene["version"]
         assert client.get(f"{path}/trajectory").json()["steps"]
         trace = client.get(f"/api/trace/requirements/{req['requirement_id']}").json()
         assert trace["runs"][0]["run_id"] == run["id"]

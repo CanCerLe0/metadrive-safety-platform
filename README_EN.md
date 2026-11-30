@@ -20,10 +20,32 @@ The platform is designed around a complete workflow: **safety requirements → p
 
 The backend uses Python 3.11, FastAPI, and SQLite, with an independent worker for MetaDrive simulation jobs. The frontend uses Vue 3 and TypeScript. Scenario specifications, native datasets, trajectories, metrics, and model versions form a reproducible evidence chain. The target runtime environment is macOS arm64.
 
+## Run the web app
+
+Start the API and worker in separate terminals from the project root.
+
+```sh
+UV_CACHE_DIR="$PWD/.cache/uv" uv run --locked safety-platform serve
+```
+
+```sh
+UV_CACHE_DIR="$PWD/.cache/uv" uv run --locked safety-platform worker
+```
+
+In a third terminal, install the frontend dependencies and start Vite.
+
+```sh
+npm --prefix web ci
+npm --prefix web run dev
+```
+
+Open `http://127.0.0.1:5173/`. Create a safety requirement, generate a linked scenario version, and start a visual run. The run page shows live MetaDrive frames and opens the metrics, trajectory, and safety label when the run ends. Set `SAFETY_API_ORIGIN` when using an API port other than 8000.
+
 ## Design documents
 
 - [Requirements baseline and design draft](docs/需求基线与设计草案.md) (Chinese)
 - [Implementation plan](docs/项目实施计划.md) (Chinese)
 - [Simulator compatibility validation](docs/仿真器兼容性验证.md) (Chinese)
 - [Feature feasibility assessment](docs/功能可行性评估.md) (Chinese)
+- [Browser smoke test record](docs/页面烟测记录.md) (Chinese)
 - [Related open-source projects research](docs/相似开源项目调研.md) (Chinese)

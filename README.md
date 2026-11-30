@@ -38,10 +38,22 @@ UV_CACHE_DIR="$PWD/.cache/uv" uv run --locked safety-platform worker
 - 场景版本可导出为 ZIP。Web 重建导入使用 `POST /api/scenarios/import`，请求体为 ZIP 原始字节，类型为 `application/zip`。
 - 将可信导出包解压到独立目录后，使用 `uv run --locked safety-platform run-bundle <目录>` 回放，或使用 `uv run --locked safety-platform import-bundle <目录>` 登记为新的场景版本。
 
+## 启动网页
+
+API 和 worker 启动后，在第三个终端运行以下命令。
+
+```sh
+npm --prefix web ci
+npm --prefix web run dev
+```
+
+打开 `http://127.0.0.1:5173/`，从「安全需求」创建需求，再生成关联场景并启动「可视化运行」。页面会显示 MetaDrive 实时俯视画面，运行结束后可查看 TTC、二维轨迹和安全标记。开发服务器会将 HTTP 与 WebSocket 请求转发到本机 API。若 API 使用其他端口，以 `SAFETY_API_ORIGIN=http://127.0.0.1:<端口>` 启动前端。
+
 ## 设计文档
 
 - [需求基线与设计草案](docs/需求基线与设计草案.md)
 - [项目实施计划](docs/项目实施计划.md)
 - [仿真器兼容性验证](docs/仿真器兼容性验证.md)
 - [功能可行性评估](docs/功能可行性评估.md)
+- [页面烟测记录](docs/页面烟测记录.md)
 - [相似开源项目调研](docs/相似开源项目调研.md)

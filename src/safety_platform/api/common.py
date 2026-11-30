@@ -96,8 +96,12 @@ def run_detail(platform: Platform, run_id: UUID) -> dict:
         # A worker may commit between the two reads.
         if evidence is not None and job is not None and job.status != evidence.status:
             session.refresh(job)
+        row = job if job is not None else evidence
+        if row is None:
+            raise KeyError(run_id)
+        scene = session.get(ScenarioVersion, row.scenario_version_id)
     label = platform.runs.get_label(run_id) if evidence is not None else None
-    return run_view(job, evidence, label)
+    return {**run_view(job, evidence, label), "scenario_id": scene.scenario_id, "scenario_version": scene.version}
 
 
 def error_response(code: str, message: str, details=None) -> dict:

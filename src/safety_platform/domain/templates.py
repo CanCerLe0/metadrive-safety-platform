@@ -37,6 +37,7 @@ _COMMON_FIELDS = (
 )
 
 _MIN_EVENT_START_CENTER_GAP_M = 4.5
+_TEMPLATE_TITLES = {"cut_in": "前车切入", "front_brake": "前车急刹", "lane_change": "自车变道"}
 
 
 def _nominal_event_start_gap_m(
@@ -68,6 +69,7 @@ class BuiltinScenarioType:
     @property
     def json_schema(self) -> dict[str, Any]:
         schema = ScenarioSpec.model_json_schema()
+        schema["title"] = _TEMPLATE_TITLES.get(self.template_id, self.template_id)
         schema["properties"]["template_id"] = {"const": self.template_id}
         schema["properties"]["template_version"] = {"const": self.template_version}
         definitions = schema["$defs"]
@@ -103,12 +105,16 @@ class BuiltinScenarioType:
             "ego_spec.lane_index, actor_specs.0.lane_index and "
             "event_spec.target_lane_index match template semantics",
         ]
+        hints = ["事件开始时间与持续时间之和不能超过仿真时长。", "目标车初始纵向距离为 15–80 m。",
+                 "起始车道与目标车道由模板固定。"]
         if self.template_id in {"cut_in", "front_brake"}:
             rules.append(
                 "actor_specs.0.longitudinal_gap_m + "
                 "(actor_specs.0.speed_mps - ego_spec.speed_mps) * event_spec.start_s > 4.5 m"
             )
+            hints.append("按初始速度估算，事件开始时两车的纵向中心间距须大于 4.5 m。")
         schema["x-cross-field-rules"] = rules
+        schema["x-cross-field-hints"] = hints
         return schema
 
     def _validate_semantics(self, spec: ScenarioSpec) -> None:
