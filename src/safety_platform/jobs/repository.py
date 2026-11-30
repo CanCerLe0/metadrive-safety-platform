@@ -6,7 +6,7 @@ from uuid import UUID
 from sqlalchemy import select
 
 from safety_platform.storage.db import Database
-from safety_platform.storage.models import RunJob, ScenarioVersion, now
+from safety_platform.storage.models import RunJob, ScenarioVersion, SimulationRun, now
 
 TERMINAL_STATUSES = frozenset({"completed", "failed", "stopped"})
 
@@ -85,3 +85,13 @@ class JobRepository:
                 job.finished_at = now()
             session.commit()
             return [job.id for job in jobs]
+
+    def unarchived_terminal_output_ids(self) -> list[UUID]:
+        """Find terminal jobs whose partial output has no saved run evidence."""
+        with self.db.session() as session:
+            statement = (
+                select(RunJob.id)
+                .outerjoin(SimulationRun, SimulationRun.id == RunJob.id)
+                .where(RunJob.status.in_(("failed", "stopped")), SimulationRun.id.is_(None))
+            )
+            return list(session.scalars(statement))

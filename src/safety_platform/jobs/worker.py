@@ -56,10 +56,12 @@ class Worker:
                     temporary.unlink(missing_ok=True)
 
     def _recover(self) -> None:
-        interrupted = self.platform.jobs.recover()
-        for run_id in interrupted:
+        self.platform.jobs.recover()
+        for run_id in self.platform.jobs.unarchived_terminal_output_ids():
             output_dir = self.platform.var_dir / "runs" / str(run_id)
-            if output_dir.is_dir():
+            if output_dir.is_symlink():
+                output_dir.unlink()
+            elif output_dir.is_dir():
                 shutil.rmtree(output_dir)
         self._cleanup_frames(startup=True)
 

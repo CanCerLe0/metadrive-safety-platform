@@ -156,3 +156,45 @@ def test_headless_run_reports_simulation_time_while_running(tmp_path, monkeypatc
             finally:
                 release.set()
             assert execution.result(timeout=20)
+
+
+def test_recovery_retries_removing_output_after_second_interruption(tmp_path):
+    from uuid import uuid4
+
+    app = create_app(tmp_path)
+    platform = app.state.platform
+    with TestClient(app) as client:
+        scene = client.post("/api/scenarios", json=spec_data()).json()
+        job = client.post("/api/runs", json={"scenario_version_id": scene["id"]}).json()
+        claimed = platform.jobs.claim()
+        assert str(claimed.id) == job["id"]
+
+        interrupted_output = tmp_path / "runs" / job["id"]
+        interrupted_output.mkdir(parents=True)
+        (interrupted_output / "trajectory.json").write_text("partial")
+        # Model a second crash after the database marked the run failed
+        # but before Worker._recover deleted its unarchived output.
+        assert platform.jobs.recover() == [claimed.id]
+
+        standalone_output = tmp_path / "runs" / str(uuid4())
+        standalone_output.mkdir()
+        (standalone_output / "trajectory.json").write_text("trusted CLI output")
+
+        stopped = client.post("/api/runs", json={"scenario_version_id": scene["id"]}).json()
+        assert client.post(f"/api/runs/{stopped['id']}/stop").json()["status"] == "stopped"
+        stopped_output = tmp_path / "runs" / stopped["id"]
+        stopped_output.mkdir()
+        (stopped_output / "trajectory.json").write_text("partial")
+
+        assert not Worker(platform).run_once()
+        assert client.get(f"/api/runs/{job['id']}").json()["status"] == "failed"
+        assert not interrupted_output.exists()
+        assert not stopped_output.exists()
+        assert standalone_output.is_dir()
+
+        completed = client.post("/api/runs", json={"scenario_version_id": scene["id"]}).json()
+        assert Worker(platform).run_once()
+        evidence = tmp_path / "runs" / completed["id"] / "trajectory.json"
+        assert evidence.is_file()
+        assert not Worker(platform).run_once()
+        assert evidence.is_file()
