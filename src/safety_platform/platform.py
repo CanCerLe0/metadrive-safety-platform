@@ -54,3 +54,7 @@ class Platform:
 
     def frame_path(self, run_id: UUID) -> Path:
         return self.var_dir / "run-frames" / str(run_id) / "latest.jpg"
+
+    @property
+    def snapshot_root(self) -> Path:
+        return self.var_dir / "snapshots"

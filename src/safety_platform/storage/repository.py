@@ -182,13 +182,13 @@ class ScenarioRepository:
             return version
 
     @contextmanager
-    def verified_bundle_snapshot(self, scenario_version_id: UUID):
+    def verified_bundle_snapshot(self, scenario_version_id: UUID, *, scratch_root: Path | None = None):
         """Yield a private, verified copy of an archived scene for run or export."""
         with self.db.session() as session:
             scene = session.get(ScenarioVersion, scenario_version_id)
             if scene is None:
                 raise KeyError(scenario_version_id)
-        with snapshot_bundle(Path(scene.bundle_path)) as snapshot:
+        with snapshot_bundle(Path(scene.bundle_path), scratch_root=scratch_root) as snapshot:
             if snapshot.manifest_sha256 != scene.manifest_sha256:
                 raise EvidenceIntegrityError("archived manifest has changed")
             if snapshot.manifest.scene_id != scene.fingerprint:

@@ -18,6 +18,7 @@ from safety_platform.domain.registry import DEFAULT_REGISTRY, ScenarioRegistry, 
 from safety_platform.jobs.repository import VisualRunBusy
 from safety_platform.platform import Platform
 from safety_platform.sim.bundle import BundleIntegrityError
+from safety_platform.sim.snapshot_store import reap_snapshots
 from safety_platform.storage.repository import EvidenceIntegrityError
 
 logger = logging.getLogger(__name__)
@@ -29,6 +30,7 @@ def create_app(var_dir: Path | None = None, *, registry: ScenarioRegistry = DEFA
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         platform.initialize()
+        reap_snapshots(platform.snapshot_root)
         try:
             yield
         finally:

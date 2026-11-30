@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 import os
+import signal
 import subprocess
 import sys
 from threading import Event
@@ -198,3 +199,38 @@ def test_recovery_retries_removing_output_after_second_interruption(tmp_path):
         assert evidence.is_file()
         assert not Worker(platform).run_once()
         assert evidence.is_file()
+
+
+def test_sigkill_reaps_both_worker_snapshots_on_restart(tmp_path):
+    from uuid import UUID
+
+    app = create_app(tmp_path)
+    platform = app.state.platform
+    with TestClient(app) as client:
+        scene = client.post("/api/scenarios", json=spec_data()).json()
+        job = client.post("/api/runs", json={"scenario_version_id": scene["id"]}).json()
+
+    script = """
+import os
+import signal
+import sys
+from pathlib import Path
+from safety_platform.api.app import create_app
+from safety_platform.jobs.worker import Worker
+from safety_platform.sim import runner
+
+runner._run_snapshot = lambda *args, **kwargs: os.kill(os.getpid(), signal.SIGKILL)
+app = create_app(Path(sys.argv[1]))
+app.state.platform.initialize()
+Worker(app.state.platform).run_once()
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script, str(tmp_path)], capture_output=True, text=True, timeout=20,
+    )
+    assert result.returncode == -signal.SIGKILL
+    root = tmp_path / "snapshots"
+    assert len(list(root.glob("safety-bundle-*"))) == 2
+
+    assert not Worker(platform).run_once()
+    assert not list(root.glob("safety-bundle-*"))
+    assert platform.jobs.get(UUID(job["id"])).status == "failed"

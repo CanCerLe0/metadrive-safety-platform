@@ -125,9 +125,10 @@ def run_bundle(
     registry: ScenarioRegistry = DEFAULT_REGISTRY,
     output_dir: Path | None = None,
     progress_sink: Callable[[float], None] | None = None,
+    scratch_root: Path | None = None,
 ) -> RunOutcome:
     """Replay a verified private snapshot using its scene-generation seed."""
-    with snapshot_bundle(bundle_dir) as snapshot, headless_engine():
+    with snapshot_bundle(bundle_dir, scratch_root=scratch_root) as snapshot, headless_engine():
         return _run_snapshot(snapshot, policy, seed, stop_requested, frame_sink,
                              playback_rate, registry=registry, output_dir=output_dir,
                              progress_sink=progress_sink)

@@ -17,6 +17,7 @@ from safety_platform.platform import Platform
 from safety_platform.sim.bundle import SPEC_FILE, NativeBundle, snapshot_bundle
 from safety_platform.sim.policy import PolicyConfig
 from safety_platform.sim.runner import run_bundle
+from safety_platform.sim.snapshot_store import reap_snapshots
 
 
 def main() -> int:
@@ -40,10 +41,13 @@ def main() -> int:
     platform = None
     try:
         if args.command == "run-bundle":
-            with snapshot_bundle(args.trusted_path) as snapshot:
-                output_dir = Path(os.environ.get("SAFETY_PLATFORM_VAR", VAR_DIR)) / "runs" / str(uuid4())
+            var_dir = Path(os.environ.get("SAFETY_PLATFORM_VAR", VAR_DIR)).resolve()
+            scratch_root = var_dir / "snapshots"
+            reap_snapshots(scratch_root)
+            with snapshot_bundle(args.trusted_path, scratch_root=scratch_root) as snapshot:
+                output_dir = var_dir / "runs" / str(uuid4())
                 outcome = run_bundle(snapshot.directory, PolicyConfig(), snapshot.manifest.seed,
-                                     output_dir=output_dir)
+                                     output_dir=output_dir, scratch_root=scratch_root)
             print(json.dumps(asdict(outcome), default=str))
             return 0
 
@@ -58,7 +62,8 @@ def main() -> int:
                 parser.exit(1, "A worker already owns this database.\n")
             return 0
 
-        with snapshot_bundle(args.trusted_path) as snapshot:
+        reap_snapshots(platform.snapshot_root)
+        with snapshot_bundle(args.trusted_path, scratch_root=platform.snapshot_root) as snapshot:
             spec = validate_spec(json.loads((snapshot.directory / SPEC_FILE).read_text(encoding="utf-8")),
                                  registry=platform.scenarios.registry)
             platform.initialize()

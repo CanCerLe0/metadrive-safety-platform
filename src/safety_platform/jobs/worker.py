@@ -13,6 +13,7 @@ from safety_platform.sim.bundle import BundleIntegrityError
 from safety_platform.sim.frames import LatestFrameSink, frame_expired
 from safety_platform.sim.policy import PolicyConfig
 from safety_platform.sim.runner import run_bundle
+from safety_platform.sim.snapshot_store import reap_snapshots
 from safety_platform.storage.repository import EvidenceIntegrityError, RunStopRequested
 
 logger = logging.getLogger(__name__)
@@ -56,6 +57,7 @@ class Worker:
                     temporary.unlink(missing_ok=True)
 
     def _recover(self) -> None:
+        reap_snapshots(self.platform.snapshot_root)
         self.platform.jobs.recover()
         for run_id in self.platform.jobs.unarchived_terminal_output_ids():
             output_dir = self.platform.var_dir / "runs" / str(run_id)
@@ -81,13 +83,16 @@ class Worker:
             return self.shutdown.is_set() or self.platform.jobs.get(job.id).stop_requested
 
         try:
-            with self.platform.scenarios.verified_bundle_snapshot(job.scenario_version_id) as snapshot:
+            with self.platform.scenarios.verified_bundle_snapshot(
+                job.scenario_version_id, scratch_root=self.platform.snapshot_root,
+            ) as snapshot:
                 outcome = run_bundle(
                     snapshot.directory, PolicyConfig(), snapshot.manifest.seed,
                     stop_requested=should_stop,
                     frame_sink=LatestFrameSink(self.platform.frame_path(job.id)) if job.visualize else None,
                     registry=self.platform.scenarios.registry, output_dir=output_dir,
                     progress_sink=lambda time_s: self.platform.jobs.update_progress(job.id, time_s),
+                    scratch_root=self.platform.snapshot_root,
                 )
             self.platform.runs.save(outcome, job.scenario_version_id, job_id=job.id)
             return True

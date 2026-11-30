@@ -11,6 +11,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from safety_platform.domain.spec import ScenarioSpec
+from safety_platform.sim.snapshot_store import managed_snapshot_directory
 
 GENERATOR_VERSION = "1.0"
 SPEC_FILE = "scenario_spec.json"
@@ -128,10 +129,12 @@ def verify_bundle(bundle_dir: Path) -> BundleManifest:
 
 
 @contextmanager
-def snapshot_bundle(bundle_dir: Path):
+def snapshot_bundle(bundle_dir: Path, *, scratch_root: Path | None = None):
     """Copy a verified bundle and run from that stable private directory."""
     verify_bundle(bundle_dir)
-    with TemporaryDirectory(prefix="safety-bundle-") as temporary:
+    temporary_directory = (TemporaryDirectory(prefix="safety-bundle-") if scratch_root is None
+                           else managed_snapshot_directory(scratch_root))
+    with temporary_directory as temporary:
         directory = Path(temporary) / "bundle"
         shutil.copytree(bundle_dir, directory, symlinks=True)
         manifest = verify_bundle(directory)

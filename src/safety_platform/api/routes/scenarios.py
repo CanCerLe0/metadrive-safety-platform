@@ -137,6 +137,6 @@ def version(scenario_id: UUID, version_id: UUID, platform: Services):
 @router.get("/scenarios/{scenario_id}/versions/{version_id}/export")
 def export(scenario_id: UUID, version_id: UUID, platform: Services):
     _version(platform, scenario_id, version_id)
-    with platform.scenarios.verified_bundle_snapshot(version_id) as snapshot:
+    with platform.scenarios.verified_bundle_snapshot(version_id, scratch_root=platform.snapshot_root) as snapshot:
         return Response(export_zip(snapshot), media_type="application/zip",
                         headers={"Content-Disposition": f'attachment; filename="scenario-{version_id}.zip"'})
