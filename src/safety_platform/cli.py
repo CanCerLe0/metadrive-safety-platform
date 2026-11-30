@@ -3,12 +3,14 @@
 import argparse
 import json
 import logging
+import os
 import shutil
 import signal
 from dataclasses import asdict
 from pathlib import Path
 from uuid import uuid4
 
+from safety_platform.config import VAR_DIR
 from safety_platform.domain.registry import UnknownScenarioTypeError, validate_spec
 from safety_platform.jobs.worker import Worker
 from safety_platform.platform import Platform
@@ -35,8 +37,17 @@ def main() -> int:
         uvicorn.run("safety_platform.api.app:create_app", factory=True, host=args.host, port=args.port)
         return 0
 
-    platform = Platform.open()
+    platform = None
     try:
+        if args.command == "run-bundle":
+            with snapshot_bundle(args.trusted_path) as snapshot:
+                output_dir = Path(os.environ.get("SAFETY_PLATFORM_VAR", VAR_DIR)) / "runs" / str(uuid4())
+                outcome = run_bundle(snapshot.directory, PolicyConfig(), snapshot.manifest.seed,
+                                     output_dir=output_dir)
+            print(json.dumps(asdict(outcome), default=str))
+            return 0
+
+        platform = Platform.open()
         if args.command == "worker":
             logging.basicConfig(level=logging.INFO)
             platform.initialize()
@@ -48,25 +59,21 @@ def main() -> int:
             return 0
 
         with snapshot_bundle(args.trusted_path) as snapshot:
-            if args.command == "import-bundle":
-                spec = validate_spec(json.loads((snapshot.directory / SPEC_FILE).read_text(encoding="utf-8")),
-                                     registry=platform.scenarios.registry)
-                platform.initialize()
-                scenario_id = uuid4()
-                with platform.new_bundle_directory(scenario_id) as directory:
-                    shutil.copytree(snapshot.directory, directory)
-                    bundle = NativeBundle.from_manifest(directory, snapshot.manifest)
-                    version = platform.scenarios.create_version(scenario_id, spec, bundle)
-                print(json.dumps({"scenario_id": str(scenario_id), "scenario_version_id": str(version.id)}))
-                return 0
-            outcome = run_bundle(snapshot.directory, PolicyConfig(), snapshot.manifest.seed,
-                                 output_dir=platform.var_dir / "runs" / str(uuid4()))
-        print(json.dumps(asdict(outcome), default=str))
-        return 0
+            spec = validate_spec(json.loads((snapshot.directory / SPEC_FILE).read_text(encoding="utf-8")),
+                                 registry=platform.scenarios.registry)
+            platform.initialize()
+            scenario_id = uuid4()
+            with platform.new_bundle_directory(scenario_id) as directory:
+                shutil.copytree(snapshot.directory, directory)
+                bundle = NativeBundle.from_manifest(directory, snapshot.manifest)
+                version = platform.scenarios.create_version(scenario_id, spec, bundle)
+            print(json.dumps({"scenario_id": str(scenario_id), "scenario_version_id": str(version.id)}))
+            return 0
     except (ValueError, OSError, UnknownScenarioTypeError) as exc:
         parser.exit(1, f"{exc}\n")
     finally:
-        platform.db.engine.dispose()
+        if platform is not None:
+            platform.db.engine.dispose()
 
 
 if __name__ == "__main__":

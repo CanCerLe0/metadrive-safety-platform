@@ -123,3 +123,36 @@ raise SystemExit(main())
         detail = client.get(f"/api/runs/{job['id']}").json()
         assert detail["status"] == "stopped"
         assert detail["termination_reason"] == "stop_requested"
+
+
+def test_headless_run_reports_simulation_time_while_running(tmp_path, monkeypatch):
+    from safety_platform.sim import runner
+
+    app = create_app(tmp_path)
+    with TestClient(app) as client:
+        scene = client.post("/api/scenarios", json=spec_data()).json()
+        job = client.post("/api/runs", json={"scenario_version_id": scene["id"]}).json()
+        reached, release = Event(), Event()
+        original_step = runner.ScenarioEnv.step
+        step_count = 0
+
+        def pause_after_thirty_steps(env, action):
+            nonlocal step_count
+            result = original_step(env, action)
+            step_count += 1
+            if step_count == 30:
+                reached.set()
+                assert release.wait(10)
+            return result
+
+        monkeypatch.setattr(runner.ScenarioEnv, "step", pause_after_thirty_steps)
+        with ThreadPoolExecutor() as pool:
+            execution = pool.submit(Worker(app.state.platform).run_once)
+            try:
+                assert reached.wait(10)
+                detail = client.get(f"/api/runs/{job['id']}").json()
+                assert detail["status"] == "running"
+                assert 2.5 <= detail["sim_time_s"] <= 3.0
+            finally:
+                release.set()
+            assert execution.result(timeout=20)

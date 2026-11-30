@@ -15,7 +15,15 @@ MAX_UPLOAD_BYTES = 8 * 1024 * 1024
 MAX_EXPANDED_BYTES = 32 * 1024 * 1024
 MAX_JSON_BYTES = 128 * 1024
 DIGEST = re.compile(r"[0-9a-f]{64}")
-SCENE_FILE = re.compile(r"sd_[a-zA-Z0-9_.-]+\.pkl")
+
+
+def _safe_scene_filename(name: str) -> bool:
+    return (
+        name.startswith("sd_") and name.endswith(".pkl")
+        and len(name.encode("utf-8")) <= 255
+        and not any(character in name for character in "/\\")
+        and not any(ord(character) < 32 or ord(character) == 127 for character in name)
+    )
 
 
 class InvalidArchive(ValueError):
@@ -68,7 +76,7 @@ def import_spec(data: bytes | bytearray, registry: ScenarioRegistry):
                     raise InvalidArchive("archive contains an unsafe member")
             manifest_data, _ = _read_json(archive, MANIFEST_FILE)
             manifest = BundleManifest(**manifest_data)
-            if (not isinstance(manifest.scene_file, str) or not SCENE_FILE.fullmatch(manifest.scene_file)
+            if (not isinstance(manifest.scene_file, str) or not _safe_scene_filename(manifest.scene_file)
                     or manifest.reactive_traffic is not False
                     or not isinstance(manifest.files, dict)):
                 raise InvalidArchive("invalid archive manifest")
@@ -82,7 +90,7 @@ def import_spec(data: bytes | bytearray, registry: ScenarioRegistry):
                 raise InvalidArchive("spec digest does not match the manifest")
     except InvalidArchive:
         raise
-    except (BadZipFile, ZipCompressionError, KeyError, ValueError, TypeError, OSError, RuntimeError,
+    except (BadZipFile, ZipCompressionError, KeyError, ValueError, TypeError, UnicodeError, OSError, RuntimeError,
             RecursionError) as exc:
         raise InvalidArchive("invalid scenario ZIP or JSON") from exc
 

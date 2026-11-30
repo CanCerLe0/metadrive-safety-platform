@@ -18,20 +18,6 @@ from safety_platform.storage.repository import EvidenceIntegrityError, RunStopRe
 logger = logging.getLogger(__name__)
 
 
-class _LiveFrameSink(LatestFrameSink):
-    def __init__(self, platform: Platform, run_id: UUID):
-        super().__init__(platform.frame_path(run_id))
-        self.platform = platform
-        self.run_id = run_id
-        self.reported_time_s = 0.0
-
-    def publish(self, jpeg: bytes, sim_time_s: float) -> None:
-        super().publish(jpeg, sim_time_s)
-        if self.frame_count == 1 or round(sim_time_s - self.reported_time_s, 6) >= 0.5:
-            self.platform.jobs.update_progress(self.run_id, sim_time_s)
-            self.reported_time_s = sim_time_s
-
-
 class Worker:
     def __init__(self, platform: Platform):
         self.platform = platform
@@ -97,8 +83,9 @@ class Worker:
                 outcome = run_bundle(
                     snapshot.directory, PolicyConfig(), snapshot.manifest.seed,
                     stop_requested=should_stop,
-                    frame_sink=_LiveFrameSink(self.platform, job.id) if job.visualize else None,
+                    frame_sink=LatestFrameSink(self.platform.frame_path(job.id)) if job.visualize else None,
                     registry=self.platform.scenarios.registry, output_dir=output_dir,
+                    progress_sink=lambda time_s: self.platform.jobs.update_progress(job.id, time_s),
                 )
             self.platform.runs.save(outcome, job.scenario_version_id, job_id=job.id)
             return True

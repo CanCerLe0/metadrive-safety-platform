@@ -124,11 +124,13 @@ def run_bundle(
     *,
     registry: ScenarioRegistry = DEFAULT_REGISTRY,
     output_dir: Path | None = None,
+    progress_sink: Callable[[float], None] | None = None,
 ) -> RunOutcome:
     """Replay a verified private snapshot using its scene-generation seed."""
     with snapshot_bundle(bundle_dir) as snapshot, headless_engine():
         return _run_snapshot(snapshot, policy, seed, stop_requested, frame_sink,
-                             playback_rate, registry=registry, output_dir=output_dir)
+                             playback_rate, registry=registry, output_dir=output_dir,
+                             progress_sink=progress_sink)
 
 
 def _run_snapshot(
@@ -141,6 +143,7 @@ def _run_snapshot(
     *,
     registry: ScenarioRegistry,
     output_dir: Path | None,
+    progress_sink: Callable[[float], None] | None,
 ) -> RunOutcome:
     bundle_dir = snapshot.directory
     manifest = snapshot.manifest
@@ -201,6 +204,8 @@ def _run_snapshot(
             _, _, terminated, truncated, info = env.step(action)
             steps += 1
             capture(steps * 0.1, info)
+            if progress_sink is not None and (steps == 1 or steps % 5 == 0):
+                progress_sink(steps * 0.1)
             if frame_sink is not None:
                 render_start = perf_counter()
                 pixels = np.asarray(env.render(mode="topdown", window=False, screen_size=(640, 360)))

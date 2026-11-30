@@ -11,6 +11,7 @@ from safety_platform.domain.templates import BuiltinScenarioType
 from safety_platform.jobs.worker import Worker
 from safety_platform.sim.base_map import create_base_scene
 from safety_platform.sim.trajectories import add_vehicle_track
+from metadrive.scenario.scenario_description import ScenarioDescription as SD
 from tests.factories import spec_data
 
 
@@ -132,3 +133,36 @@ def test_registered_fourth_type_through_api(tmp_path):
         imported = client.post("/api/scenarios/import", content=download.content,
                                headers={"Content-Type": "application/zip"})
         assert imported.json()["template_id"] == "test_fourth"
+
+
+def test_exported_scene_with_unicode_filename_can_be_reimported(tmp_path):
+    class LocalizedType(BuiltinScenarioType):
+        def validate(self, raw):
+            return ScenarioSpec.model_validate(raw)
+
+        def build_native(self, spec, out_dir):
+            scene = create_base_scene(spec)
+            add_vehicle_track(scene, spec.actor_specs[0], spec, mode="steady")
+            scene[SD.ID] = "交叉路口测试"
+            scene[SD.METADATA]["scenario_id"] = scene[SD.ID]
+            return scene
+
+        def check_event(self, trajectory):
+            return len(trajectory["position"]) >= 100
+
+    registry = ScenarioRegistry()
+    registry.register(LocalizedType("test_localized"))
+    with TestClient(create_app(tmp_path, registry=registry)) as client:
+        created = client.post("/api/scenarios", json=spec_data("test_localized"))
+        assert created.status_code == 201
+        scene = created.json()
+        exported = client.get(
+            f"/api/scenarios/{scene['scenario_id']}/versions/{scene['id']}/export"
+        )
+        assert exported.status_code == 200
+        with ZipFile(io.BytesIO(exported.content)) as archive:
+            assert any("交叉路口测试" in name for name in archive.namelist())
+        imported = client.post("/api/scenarios/import", content=exported.content,
+                               headers={"Content-Type": "application/zip"})
+        assert imported.status_code == 201
+        assert imported.json()["fingerprint"] == scene["fingerprint"]
