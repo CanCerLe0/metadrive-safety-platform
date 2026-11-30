@@ -20,6 +20,24 @@
 
 后端采用 Python 3.11、FastAPI 和 SQLite，独立 worker 运行 MetaDrive 仿真任务；前端采用 Vue 3 和 TypeScript。场景规格、原生数据集、运行轨迹、指标及模型版本共同构成可复验的证据链。目标运行环境为 macOS arm64。
 
+## 启动后端
+
+在项目根目录打开两个终端，分别启动 API 和仿真 worker。
+
+```sh
+UV_CACHE_DIR="$PWD/.cache/uv" uv run --locked safety-platform serve
+```
+
+```sh
+UV_CACHE_DIR="$PWD/.cache/uv" uv run --locked safety-platform worker
+```
+
+访问 [API 文档](http://127.0.0.1:8000/docs) 查看请求格式。两个进程默认共享 `var/`。如需更换目录，请为两者设置相同的 `SAFETY_PLATFORM_VAR`，也可用 `SAFETY_PLATFORM_DB` 单独指定 SQLite 文件。
+
+- 向 `POST /api/runs` 提交 `scenario_version_id`。可视化运行附带 `"visualize": true`，随后用运行 ID 查询状态，并通过 `/api/runs/{id}/frames` 订阅二进制 JPEG。末帧默认保留 60 秒。
+- 场景版本可导出为 ZIP。Web 重建导入使用 `POST /api/scenarios/import`，请求体为 ZIP 原始字节，类型为 `application/zip`。
+- 将可信导出包解压到独立目录后，使用 `uv run --locked safety-platform run-bundle <目录>` 回放，或使用 `uv run --locked safety-platform import-bundle <目录>` 登记为新的场景版本。
+
 ## 设计文档
 
 - [需求基线与设计草案](docs/需求基线与设计草案.md)

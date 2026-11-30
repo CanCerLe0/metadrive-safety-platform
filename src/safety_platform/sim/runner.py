@@ -20,6 +20,7 @@ from safety_platform.config import VAR_DIR
 from safety_platform.domain.registry import DEFAULT_REGISTRY, ScenarioRegistry
 from safety_platform.domain.spec import ScenarioSpec
 from safety_platform.sim.bundle import BundleSnapshot, snapshot_bundle
+from safety_platform.sim.engine import headless_engine
 from safety_platform.sim.frames import FrameSink, pace_to_deadline
 from safety_platform.sim.metrics import METRICS_VERSION, SafetyMetrics, VehicleState
 from safety_platform.sim.policy import PolicyConfig, RulePolicy
@@ -122,11 +123,12 @@ def run_bundle(
     playback_rate: float | None = None,
     *,
     registry: ScenarioRegistry = DEFAULT_REGISTRY,
+    output_dir: Path | None = None,
 ) -> RunOutcome:
     """Replay a verified private snapshot using its scene-generation seed."""
-    with snapshot_bundle(bundle_dir) as snapshot:
+    with snapshot_bundle(bundle_dir) as snapshot, headless_engine():
         return _run_snapshot(snapshot, policy, seed, stop_requested, frame_sink,
-                             playback_rate, registry=registry)
+                             playback_rate, registry=registry, output_dir=output_dir)
 
 
 def _run_snapshot(
@@ -138,6 +140,7 @@ def _run_snapshot(
     playback_rate: float | None,
     *,
     registry: ScenarioRegistry,
+    output_dir: Path | None,
 ) -> RunOutcome:
     bundle_dir = snapshot.directory
     manifest = snapshot.manifest
@@ -217,7 +220,8 @@ def _run_snapshot(
         event_occurred, validity_reason = _event_observed(scenario_type, spec, scenario, records)
     finally:
         env.close()
-    output_dir = VAR_DIR / "runs" / uuid4().hex
+    if output_dir is None:
+        output_dir = VAR_DIR / "runs" / uuid4().hex
     output_dir.mkdir(parents=True, exist_ok=False)
     trajectory_path = output_dir / "trajectory.json"
     trajectory_bytes = json.dumps({

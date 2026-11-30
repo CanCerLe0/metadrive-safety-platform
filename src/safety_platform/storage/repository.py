@@ -15,14 +15,18 @@ from safety_platform.sim.bundle import MANIFEST_FILE, NativeBundle, snapshot_bun
 from safety_platform.sim.runner import RunOutcome
 from safety_platform.storage.db import Database
 from safety_platform.storage.models import (
-    AuditRecord, Metric, Requirement, RequirementCreate, RequirementScenarioLink,
+    AuditRecord, Metric, Requirement, RequirementCreate, RequirementScenarioLink, RunJob,
     RequirementUpdate, RequirementVersion, SafetyLabel, SafetyLabelInput, Scenario,
-    ScenarioTemplate, ScenarioTraceResult, ScenarioVersion, SimulationRun, TraceResult,
+    ScenarioTemplate, ScenarioTraceResult, ScenarioVersion, SimulationRun, TraceResult, now,
 )
 
 
 class EvidenceIntegrityError(ValueError):
     """An archived scene or trajectory differs from its stored digest."""
+
+
+class RunStopRequested(RuntimeError):
+    """A stop was recorded after the runner finished but before evidence committed."""
 
 
 def _sha256_file(path: Path) -> str:
@@ -116,7 +120,8 @@ class RequirementRepository:
             return result
 
     def search(self, *, category: str | None = None, priority: str | None = None,
-               archived: bool = False, text: str | None = None) -> list[RequirementVersion]:
+               archived: bool = False, text: str | None = None,
+               offset: int = 0, limit: int | None = None) -> list[RequirementVersion]:
         with self.db.session() as session:
             statement = select(RequirementVersion).join(Requirement).where(
                 RequirementVersion.version == Requirement.current_version,
@@ -126,8 +131,9 @@ class RequirementRepository:
             if priority is not None:
                 statement = statement.where(RequirementVersion.priority == priority)
             if text is not None:
-                statement = statement.where(RequirementVersion.title.contains(text))
-            return list(session.scalars(statement.order_by(Requirement.code)))
+                statement = statement.where(RequirementVersion.title.contains(text, autoescape=True)
+                                            | Requirement.code.contains(text, autoescape=True))
+            return list(session.scalars(statement.order_by(Requirement.code).offset(offset).limit(limit)))
 
 
 class ScenarioRepository:
@@ -252,7 +258,8 @@ class ScenarioRepository:
             runs = list(session.scalars(select(SimulationRun).where(SimulationRun.scenario_version_id.in_(versions))))
             return ScenarioTraceResult(scene, links, requirements, runs)
 
-    def search(self, *, template_id: str | None = None, requirement_id: UUID | None = None) -> list[ScenarioVersion]:
+    def search(self, *, template_id: str | None = None, requirement_id: UUID | None = None,
+               offset: int = 0, limit: int | None = None) -> list[ScenarioVersion]:
         with self.db.session() as session:
             statement = select(ScenarioVersion).join(Scenario).where(ScenarioVersion.version == Scenario.current_version)
             if template_id is not None:
@@ -262,7 +269,8 @@ class ScenarioRepository:
                     RequirementScenarioLink.scenario_version_id == ScenarioVersion.id).join(
                     RequirementVersion, RequirementScenarioLink.requirement_version_id == RequirementVersion.id
                 ).where(RequirementVersion.requirement_id == requirement_id)
-            return list(session.scalars(statement.distinct().order_by(ScenarioVersion.created_at)))
+            return list(session.scalars(statement.distinct().order_by(
+                ScenarioVersion.created_at, ScenarioVersion.id).offset(offset).limit(limit)))
 
 
 def _latest_labels(session, run_ids: list[UUID]) -> list[SafetyLabel]:
@@ -281,8 +289,16 @@ class RunRepository:
     def __init__(self, db: Database):
         self.db = db
 
-    def save(self, outcome: RunOutcome, scenario_version_id: UUID) -> SimulationRun:
+    def save(self, outcome: RunOutcome, scenario_version_id: UUID, *,
+             job_id: UUID | None = None) -> SimulationRun:
         with self.db.write_session() as session:
+            job = None if job_id is None else session.get(RunJob, job_id)
+            if job_id is not None and (
+                job is None or job.status != "running" or job.scenario_version_id != scenario_version_id
+            ):
+                raise ValueError("run does not match an active job")
+            if job is not None and job.stop_requested and outcome.status == "completed":
+                raise RunStopRequested
             scene = session.get(ScenarioVersion, scenario_version_id)
             if scene is None:
                 raise KeyError(scenario_version_id)
@@ -306,6 +322,11 @@ class RunRepository:
                 completed=outcome.completed, min_ttc=outcome.min_ttc, valid=outcome.valid,
                 validity_reason=outcome.validity_reason, event_occurred=outcome.event_occurred,
                 termination_reason=outcome.termination_reason, steps=outcome.steps)
+            if job is not None:
+                run.id = job.id
+                job.status = outcome.status
+                job.sim_time_s = outcome.steps / 10
+                job.finished_at = now()
             session.add(run)
             session.flush()
             for name, value in (("min_ttc", outcome.min_ttc), ("collision", float(outcome.collision)),

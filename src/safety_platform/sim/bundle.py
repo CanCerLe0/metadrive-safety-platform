@@ -32,6 +32,12 @@ class NativeBundle:
     manifest_path: Path
     spec_path: Path
 
+    @classmethod
+    def from_manifest(cls, directory: Path, manifest: BundleManifest) -> NativeBundle:
+        return cls(directory, manifest.scene_id, directory / manifest.scene_file,
+                   directory / "dataset_summary.pkl", directory / "dataset_mapping.pkl",
+                   directory / MANIFEST_FILE, directory / SPEC_FILE)
+
 
 @dataclass(frozen=True)
 class BundleManifest:

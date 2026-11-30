@@ -3,10 +3,20 @@
 from __future__ import annotations
 
 import os
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from time import perf_counter, sleep
 from typing import Protocol
 from uuid import uuid4
+
+FRAME_RETENTION = timedelta(seconds=60)
+
+
+def frame_expired(finished_at: datetime | None) -> bool:
+    if finished_at is None:
+        return False
+    # SQLite returns naive timestamps for the UTC values stored by the worker.
+    return datetime.now(timezone.utc) >= finished_at.replace(tzinfo=timezone.utc) + FRAME_RETENTION
 
 
 class FrameSink(Protocol):

@@ -11,8 +11,9 @@ from metadrive.scenario.utils import save_dataset
 from safety_platform.domain.registry import DEFAULT_REGISTRY, ScenarioRegistry
 from safety_platform.domain.spec import ScenarioSpec
 from safety_platform.sim.bundle import (
-    MANIFEST_FILE, SPEC_FILE, NativeBundle, verify_bundle, write_manifest,
+    SPEC_FILE, NativeBundle, verify_bundle, write_manifest,
 )
+from safety_platform.sim.engine import headless_engine
 
 
 def build_native(
@@ -25,7 +26,8 @@ def build_native(
     if directory.exists() and any(directory.iterdir()):
         raise FileExistsError(f"bundle directory must be empty: {directory}")
     directory.mkdir(parents=True, exist_ok=True)
-    scene = scenario_type.build_native(spec, directory)
+    with headless_engine():
+        scene = scenario_type.build_native(spec, directory)
     scene.pop("safety_geometry", None)
     event_track_id = scene.pop("safety_event_track_id", spec.actor_specs[0].actor_id)
     scene[SD.METADATA]["safety_event_track_id"] = str(event_track_id)
@@ -41,7 +43,4 @@ def build_native(
         encoding="utf-8",
     )
     write_manifest(directory, spec, scene_files[0].name)
-    verify_bundle(directory)
-    return NativeBundle(directory, spec.fingerprint(), scene_files[0],
-                        directory / "dataset_summary.pkl", directory / "dataset_mapping.pkl",
-                        directory / MANIFEST_FILE, directory / SPEC_FILE)
+    return NativeBundle.from_manifest(directory, verify_bundle(directory))
