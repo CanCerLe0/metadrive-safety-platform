@@ -1,5 +1,6 @@
 import json
 import pickle
+import hashlib
 from pathlib import Path
 
 import pytest
@@ -7,6 +8,7 @@ import pytest
 from safety_platform.domain.registry import validate_spec
 from safety_platform.sim.builder import build_native
 from safety_platform.sim.bundle import BundleIntegrityError, verify_bundle
+from safety_platform.sim import bundle as bundle_module
 from tests.factories import spec_data
 
 
@@ -72,3 +74,17 @@ def test_manifest_identity_must_match_spec_and_installed_simulator(tmp_path: Pat
     bundle.manifest_path.write_text(json.dumps(manifest))
     with pytest.raises(BundleIntegrityError):
         verify_bundle(bundle.directory)
+
+
+def test_snapshot_is_stable_when_source_bundle_changes(tmp_path: Path) -> None:
+    bundle = build_native(validate_spec(spec_data()), tmp_path / "bundle")
+    original_digest = hashlib.sha256(bundle.manifest_path.read_bytes()).hexdigest()
+    original_scene = bundle.scene_path.read_bytes()
+    with bundle_module.snapshot_bundle(bundle.directory) as snapshot:
+        assert snapshot.directory != bundle.directory
+        assert snapshot.manifest_sha256 == original_digest
+        bundle.manifest_path.write_text(bundle.manifest_path.read_text() + "\n")
+        bundle.scene_path.write_bytes(b"replaced")
+        assert (snapshot.directory / bundle.scene_path.name).read_bytes() == original_scene
+        assert verify_bundle(snapshot.directory).scene_id == bundle.scene_id
+    assert not snapshot.directory.exists()

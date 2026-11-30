@@ -25,6 +25,8 @@ def runner_bundle(tmp_path_factory):
 def test_runner_replay_same_seed(runner_bundle):
     a = run_bundle(runner_bundle.directory, PolicyConfig(), seed=42)
     b = run_bundle(runner_bundle.directory, PolicyConfig(), seed=42)
+    assert a.bundle_manifest_sha256 == hashlib.sha256(runner_bundle.manifest_path.read_bytes()).hexdigest()
+    assert a.trajectory_sha256 == hashlib.sha256(a.trajectory_path.read_bytes()).hexdigest()
     assert a.status == b.status == "completed"
     assert abs(a.min_ttc - b.min_ttc) < 1e-6
     assert a.steps == b.steps
@@ -38,6 +40,23 @@ def test_runner_replay_same_seed(runner_bundle):
     assert all("position" in step["ego"] and "velocity" in step["ego"] for step in one["steps"])
     assert a.event_occurred and a.valid
     assert a.policy_version and a.metadrive_sha
+
+
+def test_runner_pins_bundle_manifest_during_replay(tmp_path):
+    bundle = build_native(validate_spec(spec_data("front_brake")), tmp_path / "bundle")
+    pinned_digest = hashlib.sha256(bundle.manifest_path.read_bytes()).hexdigest()
+    modified = False
+
+    def alter_source_after_reset():
+        nonlocal modified
+        if not modified:
+            bundle.manifest_path.write_text(bundle.manifest_path.read_text() + "\n")
+            modified = True
+        return False
+
+    outcome = run_bundle(bundle.directory, PolicyConfig(), seed=42, stop_requested=alter_source_after_reset)
+    assert modified
+    assert outcome.bundle_manifest_sha256 == pinned_digest
 
 
 def test_runner_rejects_seed_that_disagrees_with_bundle(runner_bundle):

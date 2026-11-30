@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from safety_platform.domain.spec import ScenarioSpec
 
@@ -42,6 +45,13 @@ class BundleManifest:
     seed: int
     reactive_traffic: bool
     files: dict[str, str]
+
+
+@dataclass(frozen=True)
+class BundleSnapshot:
+    directory: Path
+    manifest: BundleManifest
+    manifest_sha256: str
 
 
 def _sha256(path: Path) -> str:
@@ -109,3 +119,14 @@ def verify_bundle(bundle_dir: Path) -> BundleManifest:
     if manifest.metadrive_version != version or manifest.metadrive_sha != sha:
         raise BundleIntegrityError("bundle simulator version does not match installed MetaDrive")
     return manifest
+
+
+@contextmanager
+def snapshot_bundle(bundle_dir: Path):
+    """Copy a verified bundle and run from that stable private directory."""
+    verify_bundle(bundle_dir)
+    with TemporaryDirectory(prefix="safety-bundle-") as temporary:
+        directory = Path(temporary) / "bundle"
+        shutil.copytree(bundle_dir, directory, symlinks=True)
+        manifest = verify_bundle(directory)
+        yield BundleSnapshot(directory, manifest, _sha256(directory / MANIFEST_FILE))
