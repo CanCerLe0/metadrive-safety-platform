@@ -55,7 +55,7 @@ def outcome_at(path: Path, spec: ScenarioSpec, manifest_sha256: str | None = Non
     path.write_text('{"steps": []}')
     return RunOutcome("completed", path, False, False, True, ttc, True, None, True,
                       "horizon", 100, 0, 0.0, 42, "rule-1", "ttc-1", "0.4.3", "abc",
-                      spec.fingerprint(), manifest_sha256)
+                      spec.fingerprint(), manifest_sha256, hashlib.sha256(path.read_bytes()).hexdigest())
 
 
 def test_revision_preserves_old_evidence_and_marks_link_stale(repos, tmp_path):
@@ -179,6 +179,24 @@ def test_migration_blocks_direct_evidence_overwrite(tmp_path, monkeypatch):
                                {"id": run.id.hex})
 
 
+def test_digest_migration_roundtrip_preserves_referenced_runs_and_guards(repos, tmp_path):
+    db, _, scenarios, runs = repos
+    spec = ScenarioSpec.model_validate(spec_data())
+    scene = scenarios.create_version(uuid4(), spec, bundle_at(tmp_path / "b", spec))
+    run = runs.save(outcome_at(tmp_path / "track.json", spec, scene.manifest_sha256), scene.id)
+    config = Config(str(Path(__file__).resolve().parents[2] / "alembic.ini"))
+    config.attributes["database_path"] = db.path
+    command.downgrade(config, "9d18b478823b")
+    with db.engine.begin() as connection:
+        assert connection.scalar(text("SELECT COUNT(*) FROM metrics WHERE run_id=:id"), {"id": run.id.hex}) == 4
+        assert connection.scalar(text("SELECT COUNT(*) FROM safety_labels WHERE run_id=:id"), {"id": run.id.hex}) == 1
+        with pytest.raises(Exception, match="immutable"):
+            connection.execute(text("UPDATE simulation_runs SET min_ttc=10 WHERE id=:id"), {"id": run.id.hex})
+    command.upgrade(config, "head")
+    with pytest.raises(ValueError, match="digest is unavailable"):
+        runs.read_verified_trajectory(run.id)
+
+
 def test_create_schema_uses_same_migration_guards(repos):
     db, requirements, _, _ = repos
     version = requirements.create(RequirementCreate(code="R-5", title="Original"))
@@ -203,13 +221,26 @@ def test_archived_scene_detects_rehashed_native_bundle(repos, tmp_path):
     spec = ScenarioSpec.model_validate(spec_data())
     bundle = bundle_at(tmp_path / "b", spec)
     scene = scenarios.create_version(uuid4(), spec, bundle)
-    assert scenarios.verified_bundle_path(scene.id) == bundle.directory
+    with scenarios.verified_bundle_snapshot(scene.id) as snapshot:
+        assert snapshot.directory != bundle.directory
+        assert snapshot.manifest_sha256 == scene.manifest_sha256
     bundle.scene_path.write_bytes(b"replacement native data")
     manifest = json.loads(bundle.manifest_path.read_text())
     manifest["files"][bundle.scene_path.name] = hashlib.sha256(bundle.scene_path.read_bytes()).hexdigest()
     bundle.manifest_path.write_text(json.dumps(manifest))
     with pytest.raises(ValueError, match="archived manifest"):
-        scenarios.verified_bundle_path(scene.id)
+        with scenarios.verified_bundle_snapshot(scene.id):
+            pass
+
+
+def test_scene_version_hashes_manifest_inside_verified_directory(repos, tmp_path):
+    _, _, scenarios, _ = repos
+    spec = ScenarioSpec.model_validate(spec_data())
+    actual = bundle_at(tmp_path / "actual", spec)
+    other = bundle_at(tmp_path / "other", spec)
+    other.manifest_path.write_text(other.manifest_path.read_text() + "\n")
+    scene = scenarios.create_version(uuid4(), spec, replace(actual, manifest_path=other.manifest_path))
+    assert scene.manifest_sha256 == hashlib.sha256(actual.manifest_path.read_bytes()).hexdigest()
 
 
 def test_run_cannot_be_attributed_to_another_scene(repos, tmp_path):
@@ -244,10 +275,22 @@ def test_archived_trajectory_detects_replacement(repos, tmp_path):
     scene = scenarios.create_version(uuid4(), spec, bundle_at(tmp_path / "b", spec))
     trajectory = tmp_path / "track.json"
     run = runs.save(outcome_at(trajectory, spec, scene.manifest_sha256), scene.id)
-    assert runs.verified_trajectory_path(run.id) == trajectory
+    assert runs.read_verified_trajectory(run.id) == trajectory.read_bytes()
     trajectory.write_text('{"steps": ["rewritten"]}')
     with pytest.raises(ValueError, match="trajectory"):
-        runs.verified_trajectory_path(run.id)
+        runs.read_verified_trajectory(run.id)
+
+
+def test_run_rejects_trajectory_replaced_before_save(repos, tmp_path):
+    _, _, scenarios, runs = repos
+    spec = ScenarioSpec.model_validate(spec_data())
+    scene = scenarios.create_version(uuid4(), spec, bundle_at(tmp_path / "b", spec))
+    trajectory = tmp_path / "track.json"
+    outcome = SimpleNamespace(**outcome_at(trajectory, spec, scene.manifest_sha256).__dict__)
+    outcome.trajectory_sha256 = hashlib.sha256(trajectory.read_bytes()).hexdigest()
+    trajectory.write_text('{"steps": ["forged"]}')
+    with pytest.raises(ValueError, match="trajectory"):
+        runs.save(outcome, scene.id)
 
 
 def test_concurrent_revision_cannot_leave_old_link_current(repos, tmp_path):

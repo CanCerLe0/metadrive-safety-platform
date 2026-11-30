@@ -19,7 +19,7 @@ from PIL import Image
 from safety_platform.config import VAR_DIR
 from safety_platform.domain.registry import DEFAULT_REGISTRY, ScenarioRegistry
 from safety_platform.domain.spec import ScenarioSpec
-from safety_platform.sim.bundle import MANIFEST_FILE, verify_bundle
+from safety_platform.sim.bundle import BundleSnapshot, snapshot_bundle
 from safety_platform.sim.frames import FrameSink, pace_to_deadline
 from safety_platform.sim.metrics import METRICS_VERSION, SafetyMetrics, VehicleState
 from safety_platform.sim.policy import PolicyConfig, RulePolicy
@@ -47,6 +47,7 @@ class RunOutcome:
     metadrive_sha: str
     scene_id: str
     bundle_manifest_sha256: str | None = None
+    trajectory_sha256: str | None = None
 
 
 def _vehicle_state(vehicle) -> VehicleState:
@@ -122,8 +123,24 @@ def run_bundle(
     *,
     registry: ScenarioRegistry = DEFAULT_REGISTRY,
 ) -> RunOutcome:
-    """Replay one checked bundle using its scene-generation seed."""
-    manifest = verify_bundle(bundle_dir)
+    """Replay a verified private snapshot using its scene-generation seed."""
+    with snapshot_bundle(bundle_dir) as snapshot:
+        return _run_snapshot(snapshot, policy, seed, stop_requested, frame_sink,
+                             playback_rate, registry=registry)
+
+
+def _run_snapshot(
+    snapshot: BundleSnapshot,
+    policy: PolicyConfig,
+    seed: int,
+    stop_requested: Callable[[], bool] | None,
+    frame_sink: FrameSink | None,
+    playback_rate: float | None,
+    *,
+    registry: ScenarioRegistry,
+) -> RunOutcome:
+    bundle_dir = snapshot.directory
+    manifest = snapshot.manifest
     if type(seed) is not int or seed != manifest.seed:
         raise ValueError(f"run seed must match bundle seed {manifest.seed}")
     scenario_type = registry.get(manifest.template_id, manifest.template_version)
@@ -203,12 +220,13 @@ def run_bundle(
     output_dir = VAR_DIR / "runs" / uuid4().hex
     output_dir.mkdir(parents=True, exist_ok=False)
     trajectory_path = output_dir / "trajectory.json"
-    trajectory_path.write_text(json.dumps({
+    trajectory_bytes = json.dumps({
         "scene_id": manifest.scene_id, "seed": seed, "policy_version": policy.version,
         "metrics_version": METRICS_VERSION, "reactive_traffic": manifest.reactive_traffic,
         "status": status, "termination_reason": reason,
         "steps": records,
-    }, sort_keys=True, separators=(",", ":")), encoding="utf-8")
+    }, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    trajectory_path.write_bytes(trajectory_bytes)
     return RunOutcome(
         status=status, trajectory_path=trajectory_path, collision=metrics.collision,
         out_of_road=out_of_road, completed=completed, min_ttc=metrics.min_ttc,
@@ -220,5 +238,6 @@ def run_bundle(
         seed=seed, policy_version=policy.version, metrics_version=METRICS_VERSION,
         metadrive_version=manifest.metadrive_version, metadrive_sha=manifest.metadrive_sha,
         scene_id=manifest.scene_id,
-        bundle_manifest_sha256=hashlib.sha256((Path(bundle_dir) / MANIFEST_FILE).read_bytes()).hexdigest(),
+        bundle_manifest_sha256=snapshot.manifest_sha256,
+        trajectory_sha256=hashlib.sha256(trajectory_bytes).hexdigest(),
     )

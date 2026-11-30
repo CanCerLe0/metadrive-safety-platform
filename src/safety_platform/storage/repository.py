@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from contextlib import contextmanager
 from pathlib import Path
 from uuid import UUID
 
@@ -10,7 +11,7 @@ from sqlalchemy import select
 
 from safety_platform.domain.registry import DEFAULT_REGISTRY, ScenarioRegistry
 from safety_platform.domain.spec import ScenarioSpec
-from safety_platform.sim.bundle import MANIFEST_FILE, NativeBundle, verify_bundle
+from safety_platform.sim.bundle import MANIFEST_FILE, NativeBundle, snapshot_bundle, verify_bundle
 from safety_platform.sim.runner import RunOutcome
 from safety_platform.storage.db import Database
 from safety_platform.storage.models import (
@@ -140,7 +141,7 @@ class ScenarioRepository:
             raise ValueError("bundle does not match scenario specification")
         self.registry.get(spec.template_id, spec.template_version)
         latest_type = self.registry.get(spec.template_id)
-        manifest_hash = hashlib.sha256(Path(bundle.manifest_path).read_bytes()).hexdigest()
+        manifest_hash = _sha256_file(Path(bundle.directory) / MANIFEST_FILE)
         with self.db.write_session() as session:
             scenario = session.get(Scenario, scenario_id)
             if scenario is None:
@@ -174,13 +175,19 @@ class ScenarioRepository:
             session.commit()
             return version
 
-    def verified_bundle_path(self, scenario_version_id: UUID) -> Path:
-        """Return a stored bundle only after its archived digest and files pass verification."""
+    @contextmanager
+    def verified_bundle_snapshot(self, scenario_version_id: UUID):
+        """Yield a private, verified copy of an archived scene for run or export."""
         with self.db.session() as session:
             scene = session.get(ScenarioVersion, scenario_version_id)
             if scene is None:
                 raise KeyError(scenario_version_id)
-            return _verify_archived_bundle(scene)
+        with snapshot_bundle(Path(scene.bundle_path)) as snapshot:
+            if snapshot.manifest_sha256 != scene.manifest_sha256:
+                raise EvidenceIntegrityError("archived manifest has changed")
+            if snapshot.manifest.scene_id != scene.fingerprint:
+                raise EvidenceIntegrityError("archived bundle belongs to another scene")
+            yield snapshot
 
     def link(self, requirement_version_id: UUID, scenario_version_id: UUID) -> RequirementScenarioLink:
         with self.db.write_session() as session:
@@ -285,11 +292,13 @@ class RunRepository:
                 raise EvidenceIntegrityError("run bundle manifest differs from archived version")
             _verify_archived_bundle(scene)
             try:
-                trajectory_hash = _sha256_file(Path(outcome.trajectory_path))
+                actual_trajectory_hash = _sha256_file(Path(outcome.trajectory_path))
             except OSError as exc:
                 raise EvidenceIntegrityError("trajectory file is missing") from exc
+            if outcome.trajectory_sha256 != actual_trajectory_hash:
+                raise EvidenceIntegrityError("trajectory differs from runner output")
             run = SimulationRun(scenario_version_id=scenario_version_id, status=outcome.status,
-                trajectory_path=str(outcome.trajectory_path), trajectory_sha256=trajectory_hash,
+                trajectory_path=str(outcome.trajectory_path), trajectory_sha256=outcome.trajectory_sha256,
                 seed=outcome.seed,
                 policy_version=outcome.policy_version, metrics_version=outcome.metrics_version,
                 metadrive_version=outcome.metadrive_version, metadrive_sha=outcome.metadrive_sha,
@@ -319,19 +328,19 @@ class RunRepository:
                 raise KeyError(run_id)
             return result
 
-    def verified_trajectory_path(self, run_id: UUID) -> Path:
-        """Return a trajectory only when its content matches the saved run."""
+    def read_verified_trajectory(self, run_id: UUID) -> bytes:
+        """Return exactly the trajectory bytes whose digest was archived."""
         run = self.get(run_id)
         path = Path(run.trajectory_path)
         if run.trajectory_sha256 is None or path.is_symlink():
             raise EvidenceIntegrityError("trajectory digest is unavailable or path is unsafe")
         try:
-            actual = _sha256_file(path)
+            contents = path.read_bytes()
         except OSError as exc:
             raise EvidenceIntegrityError("trajectory file is missing") from exc
-        if actual != run.trajectory_sha256:
+        if hashlib.sha256(contents).hexdigest() != run.trajectory_sha256:
             raise EvidenceIntegrityError("trajectory has changed")
-        return path
+        return contents
 
     def get_label(self, run_id: UUID) -> SafetyLabel:
         with self.db.session() as session:
