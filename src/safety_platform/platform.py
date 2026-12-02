@@ -12,6 +12,7 @@ from safety_platform.config import VAR_DIR
 from safety_platform.domain.registry import DEFAULT_REGISTRY, ScenarioRegistry
 from safety_platform.jobs.repository import JobRepository
 from safety_platform.ml.registry import ModelRepository
+from safety_platform.ml.experiment_repository import ExperimentRepository
 from safety_platform.storage.db import Database
 from safety_platform.storage.repository import RequirementRepository, RunRepository, ScenarioRepository
 
@@ -25,6 +26,7 @@ class Platform:
     runs: RunRepository
     jobs: JobRepository
     models: ModelRepository
+    experiments: ExperimentRepository
 
     @classmethod
     def open(cls, var_dir: Path | None = None, *, registry: ScenarioRegistry = DEFAULT_REGISTRY):
@@ -36,8 +38,10 @@ class Platform:
             database_path = var_dir / "safety_platform.sqlite3"
         db = Database(database_path)
         runs = RunRepository(db)
-        return cls(var_dir, db, RequirementRepository(db), ScenarioRepository(db, registry=registry),
-                   runs, JobRepository(db), ModelRepository(db, var_dir, runs))
+        scenarios = ScenarioRepository(db, registry=registry)
+        models = ModelRepository(db, var_dir, runs)
+        return cls(var_dir, db, RequirementRepository(db), scenarios, runs, JobRepository(db), models,
+                   ExperimentRepository(db, var_dir, models, scenarios, runs))
 
     def initialize(self) -> None:
         # The API and worker can start together on an empty database.

@@ -1,0 +1,19 @@
+# Task 9 first-version protocol. The API uses these fixed values for full runs.
+protocol_version: equal-budget-v1
+templates: [cut_in, front_brake, lane_change]
+initial_valid_runs: 300
+frozen_test_runs: 200
+rounds: 3
+per_template_per_arm_per_round: 50
+guided_additional_runs: 450
+random_additional_runs: 450
+total_simulations: 1400
+score:
+  risk_weight: 0.5
+  risk: "clamp(1 - mean_ttc_s / 10, 0, 1)"
+  disagreement_weight: 0.3
+  disagreement: "clamp(std_ttc_s / 3, 0, 1)"
+  diversity_weight: 0.2
+  diversity: "clamp(nearest_neighbor_distance / sqrt(parameter_count), 0, 1)"
+discovery: "valid and (min_ttc_s < 1.5 or collision)"
+pool_multiplier: 3

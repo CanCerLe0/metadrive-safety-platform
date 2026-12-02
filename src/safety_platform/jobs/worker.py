@@ -60,6 +60,7 @@ class Worker:
         reap_snapshots(self.platform.snapshot_root)
         self.platform.jobs.recover()
         self.platform.models.recover()
+        self.platform.experiments.recover()
         for run_id in self.platform.jobs.unarchived_terminal_output_ids():
             output_dir = self.platform.var_dir / "runs" / str(run_id)
             if output_dir.is_symlink():
@@ -73,7 +74,15 @@ class Worker:
         if job is None:
             model_job = self.platform.models.claim()
             if model_job is None:
-                return False
+                experiment_job = self.platform.experiments.claim()
+                if experiment_job is None:
+                    return False
+                try:
+                    self.platform.experiments.execute(experiment_job)
+                except Exception:
+                    logger.exception("Experiment %s failed", experiment_job.id)
+                    self.platform.experiments.fail(experiment_job.id, "experiment_failed")
+                return True
             try:
                 self.platform.models.train(model_job)
             except Exception:

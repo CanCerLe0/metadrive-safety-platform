@@ -4,12 +4,14 @@ import RequirementsPage from './pages/RequirementsPage.vue'
 import ScenariosPage from './pages/ScenariosPage.vue'
 import RunsPage from './pages/RunsPage.vue'
 import TracePage from './pages/TracePage.vue'
+import ExperimentsPage from './pages/ExperimentsPage.vue'
 
 const pages = [
   { id: 'requirements', label: '安全需求', icon: '▤', component: RequirementsPage },
   { id: 'scenarios', label: '参数化场景', icon: '▧', component: ScenariosPage },
   { id: 'runs', label: '仿真运行', icon: '▷', component: RunsPage },
   { id: 'trace', label: '证据追溯', icon: '⌘', component: TracePage },
+  { id: 'experiments', label: '模型与实验', icon: '◈', component: ExperimentsPage },
 ]
 const hash = ref(window.location.hash)
 function updateRoute() { hash.value = window.location.hash }

@@ -1,0 +1,380 @@
+[
+  {
+    "experiment_id": "3026bd67d1844e36abac848a78e5f9d8",
+    "status": "completed",
+    "config": {
+      "rounds": 1,
+      "per_template": 1,
+      "seed": 8,
+      "smoke": true,
+      "templates": [
+        "cut_in"
+      ],
+      "initial_run_ids": [
+        "6df34331-8ab4-414f-a8c2-f623879ef483",
+        "990fd7b8-4b4c-42f0-8e41-51d74f953872",
+        "b03916aa-f3c7-4cdd-ab80-0a6f0bb4bc5b",
+        "e77998e5-622e-45f6-95e2-f1b2d6d8c163"
+      ],
+      "frozen_scenario_ids": [
+        "4b2ac278-e23a-480d-9fed-af54a65ed563"
+      ],
+      "model_version": "4bd08a83-3c60-40eb-a8f0-af6f43b18b20",
+      "score_weights": [
+        0.5,
+        0.3,
+        0.2
+      ]
+    },
+    "report": {
+      "guided": [
+        {
+          "round": 1,
+          "model_version": "c42ea248-729d-41a0-9bac-4a317a3bfc94",
+          "selected_fingerprints": [
+            "a948d0ff36b55879032b892f6bab152a5187008bc967de1ae957c1f4539a783c"
+          ],
+          "run_ids": [
+            "7b5038c7-e616-422d-9220-aacb8a577800"
+          ],
+          "simulations": 1,
+          "valid_count": 1,
+          "valid_rate": 1.0,
+          "discoveries": 0,
+          "collisions": 0,
+          "simulations_per_discovery": null,
+          "diversity": 0.29891944555468225,
+          "trained_model_version": "c1f8d19c-dc4f-42c8-815d-cd91c32c8a5d",
+          "validation_mae": 1.516466708804197
+        }
+      ],
+      "random": [
+        {
+          "round": 1,
+          "model_version": "c42ea248-729d-41a0-9bac-4a317a3bfc94",
+          "selected_fingerprints": [
+            "0236828a9175d4a604968dba34c18c287d86cc9884754f1ae4e808621a3363b7"
+          ],
+          "run_ids": [
+            "dba69de2-bd79-48fa-92cd-c80464f4daa0"
+          ],
+          "simulations": 1,
+          "valid_count": 1,
+          "valid_rate": 1.0,
+          "discoveries": 1,
+          "collisions": 0,
+          "simulations_per_discovery": 1.0,
+          "diversity": 0.37480777386668135,
+          "trained_model_version": "b04234ae-047e-4ee5-be44-8ac5e7d5dcf3",
+          "validation_mae": 4.5020571027186564
+        }
+      ],
+      "initial_run_ids": [
+        "b03916aa-f3c7-4cdd-ab80-0a6f0bb4bc5b",
+        "990fd7b8-4b4c-42f0-8e41-51d74f953872",
+        "e77998e5-622e-45f6-95e2-f1b2d6d8c163",
+        "6df34331-8ab4-414f-a8c2-f623879ef483"
+      ],
+      "frozen_scenario_ids": [
+        "4b2ac278-e23a-480d-9fed-af54a65ed563"
+      ],
+      "seed": 8,
+      "rounds": 1,
+      "per_template": 1,
+      "policy_version": "route-rule-1.0",
+      "metadrive_version": "0.4.2.3",
+      "metadrive_sha": "5bf8ea8909c4643a4099a250e6f5fb89c695d8b4",
+      "metrics_version": "1.0",
+      "frozen_mae": {
+        "guided": 0.45494001383335103,
+        "random": 0.9019236197952267
+      },
+      "final_model_version": {
+        "guided": "c1f8d19c-dc4f-42c8-815d-cd91c32c8a5d",
+        "random": "b04234ae-047e-4ee5-be44-8ac5e7d5dcf3"
+      },
+      "model_artifacts": {
+        "guided": [
+          {
+            "arm": "guided",
+            "round": "1",
+            "version": "c1f8d19c-dc4f-42c8-815d-cd91c32c8a5d",
+            "path": "experiments/3026bd67-d184-4e36-abac-848a78e5f9d8/guided-1.joblib",
+            "sha256": "51fb1a0b3420ba0b25db189f809bf500bace25f686488a8866a542d422038c0c"
+          }
+        ],
+        "random": [
+          {
+            "arm": "random",
+            "round": "1",
+            "version": "b04234ae-047e-4ee5-be44-8ac5e7d5dcf3",
+            "path": "experiments/3026bd67-d184-4e36-abac-848a78e5f9d8/random-1.joblib",
+            "sha256": "cdfe4df8bb8f80ecdd9b13b31f43d64a60e8a3b914e28d7ba7900dd6751347e4"
+          }
+        ]
+      },
+      "coverage_holdout_scenario_ids": [
+        "880604fd-2f28-49ea-a3ea-1fe8859e1678"
+      ],
+      "initial_model_artifact": {
+        "arm": "shared",
+        "round": "0",
+        "version": "c42ea248-729d-41a0-9bac-4a317a3bfc94",
+        "path": "experiments/3026bd67-d184-4e36-abac-848a78e5f9d8/shared-0.joblib",
+        "sha256": "523ca2cddba1d34021bda9c89bc37db47f3e3a3b3944f3cb5f50d2ccdff2b119"
+      }
+    }
+  },
+  {
+    "experiment_id": "f953d22973864cf282554eed88475c08",
+    "status": "completed",
+    "config": {
+      "rounds": 1,
+      "per_template": 1,
+      "seed": 9,
+      "smoke": true,
+      "templates": [
+        "cut_in"
+      ],
+      "initial_run_ids": [
+        "6df34331-8ab4-414f-a8c2-f623879ef483",
+        "990fd7b8-4b4c-42f0-8e41-51d74f953872",
+        "b03916aa-f3c7-4cdd-ab80-0a6f0bb4bc5b",
+        "e77998e5-622e-45f6-95e2-f1b2d6d8c163"
+      ],
+      "frozen_scenario_ids": [
+        "4b2ac278-e23a-480d-9fed-af54a65ed563"
+      ],
+      "model_version": "4bd08a83-3c60-40eb-a8f0-af6f43b18b20",
+      "score_weights": [
+        0.5,
+        0.3,
+        0.2
+      ]
+    },
+    "report": {
+      "guided": [
+        {
+          "round": 1,
+          "model_version": "b2ce8c63-c8b6-4e38-981f-05472ed71db0",
+          "selected_fingerprints": [
+            "dd0b38737bb041ed213be790763085cb96a615ef6835e3ff623a535a4c35e859"
+          ],
+          "run_ids": [
+            "dd87b2e7-6bd9-46b8-b733-f572d0e9cd76"
+          ],
+          "simulations": 1,
+          "valid_count": 1,
+          "valid_rate": 1.0,
+          "discoveries": 0,
+          "collisions": 0,
+          "simulations_per_discovery": null,
+          "diversity": 0.40090691730157485,
+          "trained_model_version": "1851dcf1-49d0-4b2f-85eb-0796f12727a8",
+          "validation_mae": 1.516466708804197
+        }
+      ],
+      "random": [
+        {
+          "round": 1,
+          "model_version": "b2ce8c63-c8b6-4e38-981f-05472ed71db0",
+          "selected_fingerprints": [
+            "22f33f1044d985ab467c25b171e26d2979bf33d8a0c43abad91596fd7d86e0b1"
+          ],
+          "run_ids": [
+            "5560ad72-4924-4c06-80f4-8e1cb434933b"
+          ],
+          "simulations": 1,
+          "valid_count": 1,
+          "valid_rate": 1.0,
+          "discoveries": 0,
+          "collisions": 0,
+          "simulations_per_discovery": null,
+          "diversity": 0.3490506609591617,
+          "trained_model_version": "e7449fc9-560c-4884-8554-2a2b5236acd1",
+          "validation_mae": 1.516466708804197
+        }
+      ],
+      "initial_run_ids": [
+        "b03916aa-f3c7-4cdd-ab80-0a6f0bb4bc5b",
+        "990fd7b8-4b4c-42f0-8e41-51d74f953872",
+        "e77998e5-622e-45f6-95e2-f1b2d6d8c163",
+        "6df34331-8ab4-414f-a8c2-f623879ef483"
+      ],
+      "frozen_scenario_ids": [
+        "4b2ac278-e23a-480d-9fed-af54a65ed563"
+      ],
+      "seed": 9,
+      "rounds": 1,
+      "per_template": 1,
+      "policy_version": "route-rule-1.0",
+      "metadrive_version": "0.4.2.3",
+      "metadrive_sha": "5bf8ea8909c4643a4099a250e6f5fb89c695d8b4",
+      "metrics_version": "1.0",
+      "frozen_mae": {
+        "guided": 0.7930301908813675,
+        "random": 0.05531008595974107
+      },
+      "final_model_version": {
+        "guided": "1851dcf1-49d0-4b2f-85eb-0796f12727a8",
+        "random": "e7449fc9-560c-4884-8554-2a2b5236acd1"
+      },
+      "model_artifacts": {
+        "guided": [
+          {
+            "arm": "guided",
+            "round": "1",
+            "version": "1851dcf1-49d0-4b2f-85eb-0796f12727a8",
+            "path": "experiments/f953d229-7386-4cf2-8255-4eed88475c08/guided-1.joblib",
+            "sha256": "389057f23aed98b94f684e88a0ade286a006ee8d82c5090e425bad35c0cb8334"
+          }
+        ],
+        "random": [
+          {
+            "arm": "random",
+            "round": "1",
+            "version": "e7449fc9-560c-4884-8554-2a2b5236acd1",
+            "path": "experiments/f953d229-7386-4cf2-8255-4eed88475c08/random-1.joblib",
+            "sha256": "c7884bf7a42122d275a5ddb095cef842978aca2e3f9a049da84fb2e8a65432ca"
+          }
+        ]
+      },
+      "coverage_holdout_scenario_ids": [
+        "880604fd-2f28-49ea-a3ea-1fe8859e1678"
+      ],
+      "initial_model_artifact": {
+        "arm": "shared",
+        "round": "0",
+        "version": "b2ce8c63-c8b6-4e38-981f-05472ed71db0",
+        "path": "experiments/f953d229-7386-4cf2-8255-4eed88475c08/shared-0.joblib",
+        "sha256": "f4425c23f2ff6b087ce5c787dfa436666e0268aae5c1c30a9dde2b3d1d9bb423"
+      }
+    }
+  },
+  {
+    "experiment_id": "b1fdf82d76f44c4092de965b1569447a",
+    "status": "completed",
+    "config": {
+      "rounds": 1,
+      "per_template": 1,
+      "seed": 10,
+      "smoke": true,
+      "templates": [
+        "cut_in"
+      ],
+      "initial_run_ids": [
+        "6df34331-8ab4-414f-a8c2-f623879ef483",
+        "990fd7b8-4b4c-42f0-8e41-51d74f953872",
+        "b03916aa-f3c7-4cdd-ab80-0a6f0bb4bc5b",
+        "e77998e5-622e-45f6-95e2-f1b2d6d8c163"
+      ],
+      "frozen_scenario_ids": [
+        "4b2ac278-e23a-480d-9fed-af54a65ed563"
+      ],
+      "model_version": "4bd08a83-3c60-40eb-a8f0-af6f43b18b20",
+      "score_weights": [
+        0.5,
+        0.3,
+        0.2
+      ]
+    },
+    "report": {
+      "guided": [
+        {
+          "round": 1,
+          "model_version": "4c45f339-340b-4c8f-853f-6a6fc1508b64",
+          "selected_fingerprints": [
+            "09efe25abaa63e764b9b519703eab70fec8f430d04ffdb96de5eafd5b6063bb2"
+          ],
+          "run_ids": [
+            "1b6a93b8-365a-4b5b-a74d-b6cdac43141e"
+          ],
+          "simulations": 1,
+          "valid_count": 1,
+          "valid_rate": 1.0,
+          "discoveries": 0,
+          "collisions": 0,
+          "simulations_per_discovery": null,
+          "diversity": 0.26077521686643323,
+          "trained_model_version": "97ccfcb8-fe1a-4692-9a75-e3ae4f11172d",
+          "validation_mae": 4.0743193374965125
+        }
+      ],
+      "random": [
+        {
+          "round": 1,
+          "model_version": "4c45f339-340b-4c8f-853f-6a6fc1508b64",
+          "selected_fingerprints": [
+            "f5dcc0cbf7d319341a39b50286311fe9fbca2fee113da6a1a0b94844c6044a44"
+          ],
+          "run_ids": [
+            "2abce151-eb8d-45e0-9020-ff77e8cf6384"
+          ],
+          "simulations": 1,
+          "valid_count": 1,
+          "valid_rate": 1.0,
+          "discoveries": 0,
+          "collisions": 0,
+          "simulations_per_discovery": null,
+          "diversity": 0.2812914810635452,
+          "trained_model_version": "b5ba68de-0bec-4577-b2b5-e7b96d260a2e",
+          "validation_mae": 3.1263263723620263
+        }
+      ],
+      "initial_run_ids": [
+        "b03916aa-f3c7-4cdd-ab80-0a6f0bb4bc5b",
+        "990fd7b8-4b4c-42f0-8e41-51d74f953872",
+        "e77998e5-622e-45f6-95e2-f1b2d6d8c163",
+        "6df34331-8ab4-414f-a8c2-f623879ef483"
+      ],
+      "frozen_scenario_ids": [
+        "4b2ac278-e23a-480d-9fed-af54a65ed563"
+      ],
+      "seed": 10,
+      "rounds": 1,
+      "per_template": 1,
+      "policy_version": "route-rule-1.0",
+      "metadrive_version": "0.4.2.3",
+      "metadrive_sha": "5bf8ea8909c4643a4099a250e6f5fb89c695d8b4",
+      "metrics_version": "1.0",
+      "frozen_mae": {
+        "guided": 4.472859720373849,
+        "random": 2.8356246692157727
+      },
+      "final_model_version": {
+        "guided": "97ccfcb8-fe1a-4692-9a75-e3ae4f11172d",
+        "random": "b5ba68de-0bec-4577-b2b5-e7b96d260a2e"
+      },
+      "model_artifacts": {
+        "guided": [
+          {
+            "arm": "guided",
+            "round": "1",
+            "version": "97ccfcb8-fe1a-4692-9a75-e3ae4f11172d",
+            "path": "experiments/b1fdf82d-76f4-4c40-92de-965b1569447a/guided-1.joblib",
+            "sha256": "7cb973351eacd580722ebed039820a8a832831eb6c1ae7f1e58adf422cd5daa7"
+          }
+        ],
+        "random": [
+          {
+            "arm": "random",
+            "round": "1",
+            "version": "b5ba68de-0bec-4577-b2b5-e7b96d260a2e",
+            "path": "experiments/b1fdf82d-76f4-4c40-92de-965b1569447a/random-1.joblib",
+            "sha256": "2c899f845913777ff914e614bf03c7d8bff9d50b6659c1eb00f69e639ccf0ed8"
+          }
+        ]
+      },
+      "coverage_holdout_scenario_ids": [
+        "880604fd-2f28-49ea-a3ea-1fe8859e1678"
+      ],
+      "initial_model_artifact": {
+        "arm": "shared",
+        "round": "0",
+        "version": "4c45f339-340b-4c8f-853f-6a6fc1508b64",
+        "path": "experiments/b1fdf82d-76f4-4c40-92de-965b1569447a/shared-0.joblib",
+        "sha256": "84e006d157de9dbdbfdd229969aef0ebee956abbaa4822ece0e07bb34c531e94"
+      }
+    }
+  }
+]

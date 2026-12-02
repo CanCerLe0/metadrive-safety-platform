@@ -149,6 +149,37 @@ export interface Trajectory {
   steps: { sim_time_s: number; ego: VehicleState; actors: Record<string, VehicleState> }[]
 }
 
+export interface ModelJob {
+  id: string
+  status: string
+  model_version: string | null
+  metrics: { validation_mae?: number; covered_templates?: string[] } | null
+  covered_patterns: string[] | null
+  error: string | null
+}
+
+export interface ExperimentRound {
+  round: number
+  model_version: string
+  simulations: number
+  valid_count: number
+  valid_rate: number
+  discoveries: number
+  collisions: number
+  simulations_per_discovery: number | null
+  diversity: number
+}
+
+export interface ExperimentJob {
+  id: string
+  model_job_id: string
+  status: string
+  config: { rounds: number; per_template: number; seed: number; smoke: boolean }
+  report: { guided: ExperimentRound[]; random: ExperimentRound[];
+    frozen_mae: { guided: number | null; random: number | null } } | null
+  error: string | null
+}
+
 type Query = Record<string, string | number | boolean | null | undefined>
 type ErrorDetail = { loc: (string | number)[]; msg: string }
 const errorMessages: Record<string, string> = {
@@ -195,6 +226,13 @@ const requirement = (id: string) => `/requirements/${segment(id)}`
 const version = (id: string, versionId: string) => `${scenario(id)}/versions/${segment(versionId)}`
 
 export const api = {
+  trainModel: (data: { training_run_ids: string[]; frozen_scenario_ids: string[];
+    seed: number; max_iter_candidates: number[] }) => save<ModelJob>('/models/train', data),
+  model: (id: string) => request<ModelJob>(`/models/${segment(id)}`),
+  experiments: () => request<ExperimentJob[]>('/experiments'),
+  createExperiment: (data: { model_id: string; rounds: number; per_template: number;
+    seed: number; smoke: boolean }) => save<ExperimentJob>('/experiments', data),
+  experiment: (id: string) => request<ExperimentJob>(`/experiments/${segment(id)}`),
   requirements: (filters: Query) => request<Page<Requirement>>(query('/requirements', filters)),
   requirement: (id: string) => request<Requirement>(requirement(id)),
   requirementVersions: (id: string, filters: Query) => request<Page<Requirement>>(query(`${requirement(id)}/versions`, filters)),

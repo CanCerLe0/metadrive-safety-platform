@@ -106,7 +106,9 @@ class ModelRepository:
             session.commit()
 
     def _recorded_runs(self, job: ModelTrainingJob) -> list[RecordedRun]:
-        identifiers = [UUID(item) for item in job.run_ids_json]
+        return self.recorded_runs([UUID(item) for item in job.run_ids_json])
+
+    def recorded_runs(self, identifiers: list[UUID]) -> list[RecordedRun]:
         with self.db.session() as session:
             pairs = list(session.execute(select(SimulationRun, ScenarioVersion)
                                          .join(ScenarioVersion)

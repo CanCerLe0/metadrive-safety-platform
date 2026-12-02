@@ -177,6 +177,19 @@ class ModelTrainingJob(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class ExperimentJob(Base):
+    __tablename__ = "experiment_jobs"
+    __table_args__ = (Index("ix_experiment_jobs_status_created_at", "status", "created_at"),)
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=new_id)
+    model_job_id: Mapped[UUID] = mapped_column(ForeignKey("model_training_jobs.id"), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="queued", nullable=False)
+    config_json: Mapped[dict] = mapped_column(JSON, nullable=False)
+    report_json: Mapped[dict | None] = mapped_column(JSON)
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class RunJob(Base):
     __tablename__ = "run_jobs"
     __table_args__ = (
