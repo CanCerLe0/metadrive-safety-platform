@@ -57,11 +57,28 @@ def test_modified_artifact_rejected(tmp_path):
         load_artifact(path, digest)
 
 
-def test_validation_category_is_encoded_when_refitting_final_ensemble():
+def test_validation_only_category_cannot_receive_risk_score():
     a = replace(build_training_rows([record(template="cut_in")])[0], group_id="a")
     b = replace(build_training_rows([record(template="cut_in", seed=2)])[0], group_id="b")
     c = replace(build_training_rows([record(template="lane_change", seed=3)])[0], group_id="c")
     model = train_risk_model(TrainValTest((a, b), (c,), ()),
                              TrainConfig(seed=1, max_iter_candidates=(20,)))
     assert "template_id=lane_change" in model.feature_names
-    assert predict_risk(model, c.spec).status == "ready"
+    assert predict_risk(model, c.spec).status == "needs_sampling_and_retraining"
+
+
+def test_category_with_independent_train_val_and_frozen_groups_is_covered():
+    records = [record(template="lane_change", seed=10 + index, gap=gap)
+               for index, gap in enumerate((25.0, 35.0, 45.0, 55.0, 65.0))]
+    split = group_split(build_training_rows(records), {str(records[-1].scenario_id)}, seed=9)
+    model = train_risk_model(split, TrainConfig(seed=9, max_iter_candidates=(20,)))
+    assert predict_risk(model, records[0].spec).status == "ready"
+
+
+def test_legacy_coverage_rule_cannot_score_a_category():
+    model = trained_model()
+    model.coverage_rule_version = "legacy"
+    spec = ScenarioSpec.model_validate(spec_data())
+    assert predict_risk(model, spec).status == "needs_sampling_and_retraining"
+    del model.coverage_rule_version  # Pre-migration joblib artifacts have no such field.
+    assert predict_risk(model, spec).status == "needs_sampling_and_retraining"

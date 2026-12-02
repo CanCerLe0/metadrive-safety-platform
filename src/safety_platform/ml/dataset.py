@@ -93,8 +93,8 @@ def parameter_pattern(spec: ScenarioSpec) -> str:
 
 
 def _parameter_region(spec: ScenarioSpec) -> tuple:
-    # Coarse cells place near-identical parameter variants together. The seed
-    # is included in the cell identity, never in model input.
+    # Coarse cells place near-identical parameter variants together across
+    # seeds; a replay seed cannot make an otherwise duplicate scene independent.
     return (
         parameter_pattern(spec),
         int(spec.ego_spec.speed_mps // 2),
@@ -106,7 +106,7 @@ def _parameter_region(spec: ScenarioSpec) -> tuple:
 
 
 def _near_duplicate(left: ScenarioSpec, right: ScenarioSpec) -> bool:
-    if parameter_pattern(left) != parameter_pattern(right) or left.seed != right.seed:
+    if parameter_pattern(left) != parameter_pattern(right):
         return False
     if (left.map_spec.lane_width_m != right.map_spec.lane_width_m
             or left.map_spec.duration_s != right.map_spec.duration_s
@@ -154,7 +154,7 @@ def build_training_rows(runs: Sequence[RecordedRun]) -> list[TrainingRow]:
 
 
 def group_split(rows: Sequence[TrainingRow], frozen_scenario_ids: set[str], seed: int) -> TrainValTest:
-    """Union scenario lineages, public clips, and seed-matched parameter cells."""
+    """Union scenario lineages, public clips, and near parameter cells across seeds."""
     if not rows:
         raise ValueError("no valid training runs")
     frozen = {str(item) for item in frozen_scenario_ids}
@@ -173,10 +173,10 @@ def group_split(rows: Sequence[TrainingRow], frozen_scenario_ids: set[str], seed
         parents[root(b)] = root(a)
 
     seen: dict[tuple, int] = {}
-    near_candidates: dict[tuple[str, int], list[int]] = {}
+    near_candidates: dict[str, list[int]] = {}
     for index, row in enumerate(rows):
         keys = [("scenario", str(row.scenario_id)),
-                ("region_seed", _parameter_region(row.spec), row.seed)]
+                ("region", _parameter_region(row.spec))]
         if row.public_clip_id is not None:
             keys.append(("public_clip", row.public_clip_id))
         for key in keys:
@@ -184,7 +184,7 @@ def group_split(rows: Sequence[TrainingRow], frozen_scenario_ids: set[str], seed
                 union(index, seen[key])
             else:
                 seen[key] = index
-        near_key = (parameter_pattern(row.spec), row.seed)
+        near_key = parameter_pattern(row.spec)
         for prior in near_candidates.get(near_key, []):
             if _near_duplicate(row.spec, rows[prior].spec):
                 union(index, prior)

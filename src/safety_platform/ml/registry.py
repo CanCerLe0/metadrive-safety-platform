@@ -45,9 +45,12 @@ class ModelRepository:
     def __init__(self, db: Database, var_dir: Path, runs: RunRepository):
         self.db, self.var_dir, self.runs = db, Path(var_dir), runs
 
-    def enqueue(self, frozen_scenario_ids: set[UUID], config: TrainConfig) -> ModelTrainingJob:
+    def enqueue(self, frozen_scenario_ids: set[UUID], config: TrainConfig, *,
+                training_run_ids: set[UUID]) -> ModelTrainingJob:
         if not frozen_scenario_ids:
             raise ValueError("at least one frozen scenario ID is required")
+        if not training_run_ids:
+            raise ValueError("at least one training run ID is required")
         with self.db.write_session() as session:
             pairs = list(session.execute(select(SimulationRun.id, ScenarioVersion.scenario_id)
                                          .join(ScenarioVersion)
@@ -58,8 +61,17 @@ class ModelRepository:
             observed = {scenario_id for _, scenario_id in pairs}
             if not frozen_scenario_ids <= observed:
                 raise ValueError("frozen scenario IDs must have valid completed runs")
+            observed_run_ids = {run_id for run_id, _ in pairs}
+            if not training_run_ids <= observed_run_ids:
+                raise ValueError("training run IDs must reference valid completed runs")
+            if any(run_id in training_run_ids and scenario_id in frozen_scenario_ids
+                   for run_id, scenario_id in pairs):
+                raise ValueError("training run IDs cannot belong to frozen scenarios")
+            selected_pairs = [(run_id, scenario_id) for run_id, scenario_id in pairs
+                              if run_id in training_run_ids or scenario_id in frozen_scenario_ids]
             job = ModelTrainingJob(
-                status="queued", run_ids_json=[str(run_id) for run_id, _ in pairs],
+                status="queued", run_ids_json=[str(run_id) for run_id, _ in selected_pairs],
+                training_run_ids_json=sorted(str(run_id) for run_id in training_run_ids),
                 frozen_scenario_ids_json=sorted(str(item) for item in frozen_scenario_ids),
                 config_json={"seed": config.seed,
                              "max_iter_candidates": list(config.max_iter_candidates),
@@ -121,6 +133,8 @@ class ModelRepository:
         return records
 
     def train(self, job: ModelTrainingJob) -> ModelTrainingJob:
+        if not job.training_run_ids_json or not set(job.training_run_ids_json) <= set(job.run_ids_json):
+            raise ValueError("training cohort is missing or inconsistent")
         rows = build_training_rows(self._recorded_runs(job))
         split = group_split(rows, set(job.frozen_scenario_ids_json), job.config_json["seed"])
         config = TrainConfig(seed=job.config_json["seed"],
@@ -134,6 +148,7 @@ class ModelRepository:
             current.metrics_json = artifact.metrics
             current.covered_patterns_json = list(artifact.covered_patterns)
             current.model_version = artifact.version
+            current.coverage_rule_version = artifact.coverage_rule_version
             current.training_digest = artifact.training_digest
             current.artifact_path, current.artifact_sha256 = str(path), digest
             session.commit()

@@ -18,6 +18,9 @@ from safety_platform.domain.spec import ScenarioSpec
 from safety_platform.ml.dataset import TrainValTest, TrainingRow, parameter_pattern, pre_run_features
 
 
+COVERAGE_RULE_VERSION = "grouped-train2-val1-frozen1-v1"
+
+
 @dataclass(frozen=True)
 class TrainConfig:
     seed: int = 42
@@ -28,6 +31,7 @@ class TrainConfig:
 @dataclass
 class ModelArtifact:
     version: str
+    coverage_rule_version: str
     vectorizer: DictVectorizer
     models: tuple[HistGradientBoostingRegressor, ...]
     feature_names: tuple[str, ...]
@@ -95,10 +99,30 @@ def train_risk_model(split: TrainValTest, config: TrainConfig) -> ModelArtifact:
     for row in active:
         rows_by_group.setdefault(row.group_id, []).append(row)
     names = sorted(rows_by_group)
+    def pattern_groups(rows: tuple[TrainingRow, ...]) -> dict[str, set[str]]:
+        groups: dict[str, set[str]] = {}
+        for row in rows:
+            groups.setdefault(parameter_pattern(row.spec), set()).add(row.group_id)
+        return groups
+
+    train_patterns = pattern_groups(split.train)
+    val_patterns = pattern_groups(split.val)
+    test_patterns = pattern_groups(split.test)
+    covered = tuple(sorted(
+        pattern for pattern, groups in train_patterns.items()
+        if len(groups) >= 2 and val_patterns.get(pattern) and test_patterns.get(pattern)
+    ))
+    candidate_groups = {
+        pattern: [name for name in names
+                  if any(parameter_pattern(row.spec) == pattern for row in rows_by_group[name])]
+        for pattern in covered
+    }
     rng = Random(config.seed)
     models = []
     for member in range(5):
-        sampled_groups = [rng.choice(names) for _ in names]
+        # Every published pattern must appear in every ensemble member.
+        sampled_groups = [rng.choice(candidate_groups[pattern]) for pattern in covered]
+        sampled_groups += [rng.choice(names) for _ in range(max(0, len(names) - len(sampled_groups)))]
         samples = [row for group in sampled_groups for row in rows_by_group[group]]
         x = vectorizer.transform([dict(row.features) for row in samples])
         y = np.asarray([row.min_ttc for row in samples])
@@ -117,9 +141,10 @@ def train_risk_model(split: TrainValTest, config: TrainConfig) -> ModelArtifact:
         separators=(",", ":"), sort_keys=True,
     ).encode()).hexdigest()
     return ModelArtifact(
-        version=str(uuid4()), vectorizer=vectorizer, models=tuple(models),
+        version=str(uuid4()), coverage_rule_version=COVERAGE_RULE_VERSION,
+        vectorizer=vectorizer, models=tuple(models),
         feature_names=tuple(vectorizer.get_feature_names_out()),
-        covered_patterns=tuple(sorted({parameter_pattern(row.spec) for row in active})),
+        covered_patterns=covered,
         policy_version=active[0].policy_version, metadrive_sha=active[0].metadrive_sha,
         metadrive_version=active[0].metadrive_version,
         metrics_version=active[0].metrics_version, training_digest=digest,
@@ -132,12 +157,13 @@ def train_risk_model(split: TrainValTest, config: TrainConfig) -> ModelArtifact:
                  "test_count": len(split.test), "train_group_count": len({row.group_id for row in split.train}),
                  "validation_group_count": len({row.group_id for row in split.val}),
                  "frozen_test_group_count": len({row.group_id for row in split.test}),
-                 "covered_templates": sorted({row.spec.template_id for row in active})},
+                 "covered_templates": sorted({pattern.split("@", 1)[0] for pattern in covered})},
     )
 
 
 def predict_risk(model: ModelArtifact, spec: ScenarioSpec) -> RiskPrediction:
-    if parameter_pattern(spec) not in model.covered_patterns:
+    if (getattr(model, "coverage_rule_version", None) != COVERAGE_RULE_VERSION
+            or parameter_pattern(spec) not in model.covered_patterns):
         return RiskPrediction("needs_sampling_and_retraining", model.version, (), None, None,
                               "需要采样并重训")
     x = model.vectorizer.transform([pre_run_features(spec)])

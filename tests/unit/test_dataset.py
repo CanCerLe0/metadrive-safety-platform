@@ -71,7 +71,20 @@ def test_frozen_scenario_must_exist():
 def test_near_duplicate_across_region_boundary_stays_in_frozen_group():
     frozen = record(seed=2, gap=29.9)
     near = record(seed=2, gap=30.1)
-    other = [record(seed=i, gap=40.0 + i) for i in (3, 4, 5)]
+    other = [record(seed=i, gap=gap) for i, gap in ((3, 45.0), (4, 58.0), (5, 72.0))]
     split = group_split(build_training_rows([frozen, near, *other]),
                         {str(frozen.scenario_id)}, seed=1)
     assert near.run_id in {row.run_id for row in split.test}
+
+
+def test_same_parameters_with_different_seeds_stay_in_frozen_group():
+    frozen = record(seed=21, gap=29.9)
+    near = record(seed=22, gap=30.1)
+    others = [record(seed=30 + index, gap=45.0 + 10 * index)
+              for index in range(3)]
+    split = group_split(build_training_rows([frozen, near, *others]),
+                        {str(frozen.scenario_id)}, seed=7)
+    assert near.run_id in {row.run_id for row in split.test}
+    assert {row.group_id for row in split.test}.isdisjoint(
+        {row.group_id for row in (*split.train, *split.val)}
+    )
