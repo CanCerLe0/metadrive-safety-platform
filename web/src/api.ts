@@ -168,6 +168,9 @@ export interface ExperimentRound {
   collisions: number
   simulations_per_discovery: number | null
   diversity: number
+  training_sample_count: number | null
+  validation_mae: number | null
+  validation_low_ttc_recall: number | null
 }
 
 export interface ExperimentJob {
@@ -175,7 +178,7 @@ export interface ExperimentJob {
   model_job_id: string
   status: string
   config: { rounds: number; per_template: number; seed: number; smoke: boolean }
-  report: { guided: ExperimentRound[]; random: ExperimentRound[];
+  report: { smoke: boolean; guided: ExperimentRound[]; random: ExperimentRound[];
     frozen_mae: { guided: number | null; random: number | null } } | null
   error: string | null
 }

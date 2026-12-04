@@ -11,10 +11,12 @@ it('trains a model and displays an equal-budget experiment report', async () => 
     model_version: 'version-1', covered_patterns: ['cut_in@1.0'] }
   const experiment = { id: 'exp-1', status: 'completed', model_job_id: 'model-1',
     config: { rounds: 1, per_template: 1, seed: 8, smoke: true },
-    report: { guided: [{ round: 1, simulations: 1, valid_count: 1, discoveries: 1,
-      valid_rate: 1, collisions: 0, simulations_per_discovery: 1, diversity: 0.8, model_version: 'version-1' }],
+    report: { smoke: true, guided: [{ round: 1, simulations: 1, valid_count: 1, discoveries: 1,
+      valid_rate: 1, collisions: 0, simulations_per_discovery: 1, diversity: 0.8, model_version: 'version-1',
+      training_sample_count: 5, validation_mae: 0.4, validation_low_ttc_recall: 0.75 }],
     random: [{ round: 1, simulations: 1, valid_count: 1, discoveries: 0,
-      valid_rate: 1, collisions: 0, simulations_per_discovery: null, diversity: 0.5, model_version: 'version-1' }],
+      valid_rate: 1, collisions: 0, simulations_per_discovery: null, diversity: 0.5, model_version: 'version-1',
+      training_sample_count: 4, validation_mae: 0.5, validation_low_ttc_recall: null }],
     frozen_mae: { guided: 0.3, random: 0.6 } } }
   vi.stubGlobal('fetch', vi.fn(async (input: string, options?: RequestInit) => {
     const path = input.split('?')[0]
@@ -43,5 +45,9 @@ it('trains a model and displays an equal-budget experiment report', async () => 
   expect(app.text()).toContain('随机对照')
   expect(app.text()).toContain('有效率')
   expect(app.text()).toContain('0.3')
+  expect(app.find('[data-testid="smoke-report-badge"]').text()).toContain('缩小预算烟测')
+  expect(app.text()).toContain('训练样本')
+  expect(app.text()).toContain('低 TTC 召回')
+  expect(app.text()).toContain('75.0%')
   app.unmount()
 })

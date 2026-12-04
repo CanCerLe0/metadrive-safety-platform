@@ -244,7 +244,8 @@ class ExperimentRepository:
         initial_artifact = archive_model("shared", 0, model)
         report = run_experiment(ExperimentConfig(model, initial, frozen, guided_pool, random_pool,
             job.config_json["rounds"], job.config_json["per_template"], job.config_json["seed"],
-            self._simulate, model.config, archive_model, holdout_ids, initial_artifact))
+            self._simulate, model.config, archive_model, holdout_ids, initial_artifact,
+            smoke=bool(job.config_json["smoke"])))
         with self.db.write_session() as session:
             current = session.get(ExperimentJob, job.id)
             current.report_json = asdict(report)

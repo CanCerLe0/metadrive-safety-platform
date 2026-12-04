@@ -102,18 +102,25 @@ onMounted(load)
     <h2>实验 {{ experiment.id }}</h2>
     <p>状态：{{ experiment.status }} <span v-if="experiment.error">· {{ experiment.error }}</span></p>
     <template v-if="experiment.report">
+      <p v-if="experiment.report.smoke" data-testid="smoke-report-badge">缩小预算烟测 · 非正式协议结果</p>
       <p>冻结测试 MAE：模型选择 {{ experiment.report.frozen_mae.guided ?? '未覆盖' }} ·
         随机对照 {{ experiment.report.frozen_mae.random ?? '未覆盖' }}</p>
       <div class="table-scroll"><table><thead><tr><th>组别</th><th>轮次</th><th>仿真</th><th>有效</th><th>有效率</th>
-        <th>风险发现</th><th>碰撞</th><th>每发现成本</th><th>多样性</th><th>模型版本</th></tr></thead><tbody>
+        <th>风险发现</th><th>碰撞</th><th>每发现成本</th><th>多样性</th><th>训练样本</th><th>验证 MAE</th><th>低 TTC 召回</th><th>模型版本</th></tr></thead><tbody>
         <tr v-for="row in experiment.report.guided" :key="`g-${row.round}`"><td>模型选择</td><td>{{ row.round }}</td>
           <td>{{ row.simulations }}</td><td>{{ row.valid_count }}</td><td>{{ (row.valid_rate * 100).toFixed(1) }}%</td><td>{{ row.discoveries }}</td>
           <td>{{ row.collisions }}</td><td>{{ row.simulations_per_discovery ?? '无发现' }}</td>
-          <td>{{ row.diversity.toFixed(3) }}</td><td class="mono">{{ row.model_version }}</td></tr>
+          <td>{{ row.diversity.toFixed(3) }}</td><td>{{ row.training_sample_count ?? '未计算' }}</td>
+          <td>{{ row.validation_mae?.toFixed(3) ?? '未计算' }}</td>
+          <td>{{ row.validation_low_ttc_recall != null ? `${(row.validation_low_ttc_recall * 100).toFixed(1)}%` : '未计算' }}</td>
+          <td class="mono">{{ row.model_version }}</td></tr>
         <tr v-for="row in experiment.report.random" :key="`r-${row.round}`"><td>随机对照</td><td>{{ row.round }}</td>
           <td>{{ row.simulations }}</td><td>{{ row.valid_count }}</td><td>{{ (row.valid_rate * 100).toFixed(1) }}%</td><td>{{ row.discoveries }}</td>
           <td>{{ row.collisions }}</td><td>{{ row.simulations_per_discovery ?? '无发现' }}</td>
-          <td>{{ row.diversity.toFixed(3) }}</td><td class="mono">{{ row.model_version }}</td></tr>
+          <td>{{ row.diversity.toFixed(3) }}</td><td>{{ row.training_sample_count ?? '未计算' }}</td>
+          <td>{{ row.validation_mae?.toFixed(3) ?? '未计算' }}</td>
+          <td>{{ row.validation_low_ttc_recall != null ? `${(row.validation_low_ttc_recall * 100).toFixed(1)}%` : '未计算' }}</td>
+          <td class="mono">{{ row.model_version }}</td></tr>
       </tbody></table></div>
     </template>
   </section>

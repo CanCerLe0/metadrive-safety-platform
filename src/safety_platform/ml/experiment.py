@@ -38,6 +38,7 @@ class ExperimentConfig:
     on_model: Callable[[str, int, ModelArtifact], dict[str, str]] | None = None
     coverage_holdout_ids: frozenset[str] = frozenset()
     initial_model_artifact: dict[str, str] | None = None
+    smoke: bool = False
 
 
 @dataclass(frozen=True)
@@ -55,6 +56,8 @@ class RoundReport:
     diversity: float
     trained_model_version: str | None
     validation_mae: float | None
+    training_sample_count: int | None
+    validation_low_ttc_recall: float | None
 
 
 @dataclass(frozen=True)
@@ -75,6 +78,7 @@ class ExperimentReport:
     model_artifacts: dict[str, tuple[dict[str, str], ...]]
     coverage_holdout_scenario_ids: tuple[str, ...]
     initial_model_artifact: dict[str, str] | None
+    smoke: bool
 
 
 def _frozen_mae(model: ModelArtifact, frozen: tuple[TrainingRow, ...]) -> float | None:
@@ -242,6 +246,9 @@ def run_experiment(config: ExperimentConfig) -> ExperimentReport:
                 models[arm] = train_risk_model(split, config.train_config)
                 if config.on_model is not None:
                     artifacts[arm].append(config.on_model(arm, round_number, models[arm]))
+            metrics = getattr(models[arm], "metrics", {}) if config.train_config is not None else {}
+            sample_count = (metrics["train_count"] + metrics["validation_count"]
+                            if {"train_count", "validation_count"} <= metrics.keys() else None)
             histories[arm].append(RoundReport(
                 round=round_number, model_version=version,
                 selected_fingerprints=tuple(spec.fingerprint() for spec in selection),
@@ -251,8 +258,9 @@ def run_experiment(config: ExperimentConfig) -> ExperimentReport:
                 simulations_per_discovery=len(selection) / discoveries if discoveries else None,
                 diversity=sum(diversity) / len(diversity),
                 trained_model_version=models[arm].version if config.train_config is not None else None,
-                validation_mae=getattr(models[arm], "metrics", {}).get("validation_mae")
-                if config.train_config is not None else None,
+                validation_mae=metrics.get("validation_mae"),
+                training_sample_count=sample_count,
+                validation_low_ttc_recall=metrics.get("validation_low_ttc_recall"),
             ))
     model = config.initial_model
     return ExperimentReport(tuple(histories["guided"]), tuple(histories["random"]),
@@ -264,4 +272,4 @@ def run_experiment(config: ExperimentConfig) -> ExperimentReport:
          for arm in ("guided", "random")},
         {arm: models[arm].version for arm in ("guided", "random")},
         {arm: tuple(artifacts[arm]) for arm in ("guided", "random")},
-        tuple(sorted(holdout_ids)), config.initial_model_artifact)
+        tuple(sorted(holdout_ids)), config.initial_model_artifact, config.smoke)
