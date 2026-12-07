@@ -1,8 +1,17 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import App from './App.vue'
 
-afterEach(() => vi.unstubAllGlobals())
+let localStorageDescriptor: PropertyDescriptor | undefined
+beforeEach(() => {
+  localStorageDescriptor = Object.getOwnPropertyDescriptor(window, 'localStorage')
+  Object.defineProperty(window, 'localStorage', { configurable: true, value: { getItem: () => null } })
+})
+afterEach(() => {
+  vi.unstubAllGlobals()
+  if (localStorageDescriptor) Object.defineProperty(window, 'localStorage', localStorageDescriptor)
+  else Reflect.deleteProperty(window, 'localStorage')
+})
 
 it('trains a model and displays an equal-budget experiment report', async () => {
   window.history.replaceState(null, '', '#/experiments')

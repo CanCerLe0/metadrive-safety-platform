@@ -1,18 +1,38 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
-import { api, type Run, type SafetyLabel, type Trajectory } from '../api'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { api, type Run, type SafetyLabel, type Scene, type Template, type Trajectory } from '../api'
 import TrajectoryView from '../components/TrajectoryView.vue'
-import { active, message, safetyNames, shortId, statusNames, time, ttc, yesNo } from '../format'
+import { active, message, safetyNames, shortId, statusNames, templateName, time, ttc, yesNo } from '../format'
 
 const props = defineProps<{ segments: string[]; query: URLSearchParams }>()
 const id = props.segments[0]
 const result = props.segments[1] === 'result'
-const runSceneId = computed(() => run.value?.scenario_id ?? props.query.get('scenario'))
+const inlineRunId = ref('')
+const currentRunId = computed(() => id || inlineRunId.value)
+const selectedScene = ref<Scene>()
+const launchedScene = ref<Scene>()
+const sceneName = (scene: Scene) => {
+  const template = templates.value.find(item => item.template_id === scene.template_id)
+  return template ? templateName(template) : scene.template_id
+}
+const runSceneId = computed(() => run.value?.scenario_id ?? (id ? props.query.get('scenario') : launchedScene.value?.scenario_id))
 const backToScene = computed(() => {
   const scenario = runSceneId.value
-  const version = run.value?.scenario_version_id ?? props.query.get('version')
+  const version = run.value?.scenario_version_id ?? (id ? props.query.get('version') : launchedScene.value?.id)
   return scenario && version ? `#/scenarios/${scenario}/versions/${version}` : ''
 })
+const scenes = ref<Scene[]>([])
+const templates = ref<Template[]>([])
+const sceneOffset = ref(0)
+const sceneHasMore = ref(false)
+const sceneLoading = ref(false)
+const sceneError = ref('')
+const scenePickerOpen = ref(false)
+const sceneHighlight = ref(0)
+const scenePickerRef = ref<HTMLElement>()
+const sceneTriggerRef = ref<HTMLButtonElement>()
+const sceneListRef = ref<HTMLElement>()
+const starting = ref(false)
 const listFilters = reactive({ status: '', label: '', scenario_id: props.query.get('scenario_id') ?? '',
   scenario_version_id: props.query.get('scenario_version_id') ?? '', requirement_id: props.query.get('requirement_id') ?? '',
   min_ttc: '', max_ttc: '', collision: '', out_of_road: '' })
@@ -74,7 +94,7 @@ function connect() {
       stream.value = 'retrying'
       reconnectTimer = setTimeout(async () => {
         try {
-          const current = await api.run(id)
+          const current = await api.run(currentRunId.value)
           if (disposed || hidden) return
           if (!active(current)) {
             updateRun(current)
@@ -92,7 +112,7 @@ function connect() {
     }
   }
   try {
-    const connection = new WebSocket(api.frames(id))
+    const connection = new WebSocket(api.frames(currentRunId.value))
     socket = connection
     connection.binaryType = 'blob'
     connection.onopen = () => {
@@ -126,7 +146,7 @@ async function loadResult() {
   if (evidenceRequested || !detail || active(detail)) return
   evidenceRequested = true
   if (detail.trajectory_sha256) {
-    void api.trajectory(id).then(data => { trajectory.value = data }).catch(err => { trajectoryError.value = message(err) })
+    void api.trajectory(currentRunId.value).then(data => { trajectory.value = data }).catch(err => { trajectoryError.value = message(err) })
   }
   if (detail.label) {
     labelDraft.value = detail.label.value === 'unsafe' ? 'unsafe' : 'safe'
@@ -142,13 +162,14 @@ function updateRun(data: Run) {
     clearTimeout(reconnectTimer)
     if (result) void loadResult()
     else connect()
+    if (!id) void loadList()
   }
 }
 
 async function poll(first = false) {
   const revision = stopRevision
   try {
-    const data = await api.run(id)
+    const data = await api.run(currentRunId.value)
     if (disposed || hidden || revision !== stopRevision || stopping.value) return
     updateRun(data)
     if (first) connect()
@@ -157,7 +178,7 @@ async function poll(first = false) {
     if (!disposed && !hidden) error.value = message(err)
   } finally {
     loading.value = false
-    if (!disposed && !hidden && (!run.value || active(run.value))) pollTimer = setTimeout(() => poll(!run.value), 900)
+    if (!disposed && !hidden && revision === stopRevision && (!run.value || active(run.value))) pollTimer = setTimeout(() => poll(!run.value), 900)
   }
 }
 
@@ -166,7 +187,7 @@ async function stop() {
   stopRevision += 1
   stopping.value = true
   actionError.value = ''
-  try { updateRun(await api.stop(id)) }
+  try { updateRun(await api.stop(currentRunId.value)) }
   catch (err) { actionError.value = message(err) }
   finally { stopping.value = false }
 }
@@ -181,10 +202,94 @@ async function loadList(next = 0) {
   finally { loading.value = false }
 }
 
+async function loadScenes(next = 0) {
+  if (sceneLoading.value) return
+  sceneLoading.value = true
+  sceneError.value = ''
+  try {
+    const items = (await api.scenarios({ offset: next, limit: limit + 1 })).items
+    scenes.value = items.slice(0, limit)
+    sceneOffset.value = next
+    sceneHasMore.value = items.length > limit
+    sceneHighlight.value = Math.max(0, scenes.value.findIndex(scene => scene.id === selectedScene.value?.id))
+  } catch (err) { sceneError.value = message(err) }
+  finally { sceneLoading.value = false }
+}
+
+async function openScenePicker() {
+  scenePickerOpen.value = true
+  sceneHighlight.value = Math.max(0, scenes.value.findIndex(scene => scene.id === selectedScene.value?.id))
+  await nextTick()
+  sceneListRef.value?.focus()
+}
+
+function closeScenePicker(restoreFocus = true) {
+  scenePickerOpen.value = false
+  if (restoreFocus) void nextTick(() => sceneTriggerRef.value?.focus())
+}
+
+function selectScene(scene: Scene) {
+  selectedScene.value = scene
+  closeScenePicker()
+}
+
+function scenePickerKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    closeScenePicker()
+  } else if (scenes.value.length) {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      sceneHighlight.value = Math.max(0, Math.min(scenes.value.length - 1,
+        sceneHighlight.value + (event.key === 'ArrowDown' ? 1 : -1)))
+      document.getElementById(`scene-option-${scenes.value[sceneHighlight.value].id}`)?.scrollIntoView({ block: 'nearest' })
+    } else if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault()
+      selectScene(scenes.value[sceneHighlight.value])
+    }
+  }
+}
+
+function outsideScenePicker(event: PointerEvent) {
+  if (scenePickerOpen.value && !scenePickerRef.value?.contains(event.target as Node)) closeScenePicker(false)
+}
+
+function outsideScenePickerFocus(event: FocusEvent) {
+  if (scenePickerOpen.value && !scenePickerRef.value?.contains(event.target as Node)) closeScenePicker(false)
+}
+
+async function changeScenePage(direction: -1 | 1) {
+  if (sceneLoading.value || (direction < 0 && sceneOffset.value === 0) ||
+    (direction > 0 && !sceneHasMore.value)) return
+  await loadScenes(sceneOffset.value + direction * limit)
+  await nextTick()
+  sceneListRef.value?.focus()
+}
+
+async function startRun(visualize: boolean) {
+  const scene = selectedScene.value
+  if (!scene || starting.value || (run.value && active(run.value))) return
+  starting.value = true
+  actionError.value = ''
+  try {
+    const created = await api.start(scene.id, visualize)
+    clearTimeout(pollTimer)
+    closeFrames()
+    stopRevision += 1
+    run.value = undefined
+    launchedScene.value = scene
+    inlineRunId.value = created.run_id
+    updateRun(created)
+    void poll(true)
+    void loadList()
+  } catch (err) { actionError.value = message(err) }
+  finally { starting.value = false }
+}
+
 async function loadLabels() {
   historyError.value = ''
   try {
-    const history = await api.labels(id)
+    const history = await api.labels(currentRunId.value)
     const latest = run.value?.label
     labels.value = latest && !history.some(label => label.revision === latest.revision)
       ? [...history.filter(label => label.revision < latest.revision), latest] : history
@@ -196,7 +301,7 @@ async function saveLabel() {
   savingLabel.value = true
   labelError.value = ''
   try {
-    const label = await api.label(id, labelDraft.value, labelDraft.operator.trim(), labelDraft.reason.trim())
+    const label = await api.label(currentRunId.value, labelDraft.value, labelDraft.operator.trim(), labelDraft.reason.trim())
     run.value.label = label
     labels.value = [...labels.value.filter(previous => previous.revision < label.revision), label]
     labeling.value = false
@@ -214,72 +319,94 @@ function pageHide() {
 function pageShow(event: PageTransitionEvent) {
   if (!event.persisted) return
   hidden = false
-  if (id) void poll(true)
+  if (currentRunId.value) void poll(true)
 }
 onMounted(() => {
   window.addEventListener('pagehide', pageHide)
   window.addEventListener('pageshow', pageShow)
+  document.addEventListener('pointerdown', outsideScenePicker)
+  document.addEventListener('focusin', outsideScenePickerFocus)
   if (id) void poll(true)
-  else void loadList()
+  else {
+    void loadList()
+    void loadScenes()
+    void api.templates().then(data => { templates.value = data }).catch(() => { /* Scene IDs remain usable. */ })
+  }
 })
 onUnmounted(() => {
   disposed = true
   window.removeEventListener('pagehide', pageHide)
   window.removeEventListener('pageshow', pageShow)
+  document.removeEventListener('pointerdown', outsideScenePicker)
+  document.removeEventListener('focusin', outsideScenePickerFocus)
   pageHide()
 })
 </script>
 
 <template>
-  <a v-if="id" class="back" href="#/runs">← 返回运行历史</a>
+  <a v-if="id" class="back" href="#/runs">← 返回仿真运行</a>
   <header class="page-header">
     <div><h1>{{ id ? (result ? '运行结果' : '仿真运行详情') : '仿真运行' }}</h1>
-      <p v-if="id" class="mono">运行 ID {{ id }}</p><p v-else>查看队列、运行指标和安全标记。</p></div>
+      <p v-if="id" class="mono">运行 ID {{ id }}</p><p v-else>选择已生成的场景版本，在此启动并查看仿真运行。</p></div>
     <div class="actions">
+      <a v-if="!id && currentRunId" class="button" :href="`#/runs/${currentRunId}`">查看运行详情</a>
       <a v-if="backToScene" class="button" :href="backToScene">查看场景版本</a>
       <a v-if="runSceneId" class="button" :href="`#/trace/scenarios/${runSceneId}`">场景追溯</a>
       <button v-if="run && active(run)" class="danger" :disabled="stopping || run.stop_requested" @click="stop">{{ stopping || run.stop_requested ? '正在停止…' : '停止运行' }}</button>
-      <a v-if="run && !active(run) && !result" class="button primary" :href="`#/runs/${id}/result${props.query.size ? `?${props.query}` : ''}`">查看结果</a>
+      <a v-if="run && !active(run) && !result" class="button primary" :href="`#/runs/${currentRunId}/result${id && props.query.size ? `?${props.query}` : ''}`">查看结果</a>
     </div>
   </header>
-  <p v-if="loading" class="hint" role="status">正在加载运行…</p>
-  <p v-if="error" class="error" role="alert">{{ error }}</p>
-  <p v-if="actionError" class="error" role="alert">{{ actionError }}</p>
-  <section v-if="!id" class="panel">
-    <form class="filters run-filters" aria-label="筛选运行" @submit.prevent="loadList()">
-      <label>运行状态<select v-model="listFilters.status"><option value="">全部状态</option>
-        <option v-for="(name, key) in statusNames" :key="key" :value="key">{{ name }}</option></select></label>
-      <label>安全标记<select v-model="listFilters.label"><option value="">全部标记</option>
-        <option v-for="(name, key) in safetyNames" :key="key" :value="key">{{ name }}</option></select></label>
-      <label>需求 ID<input v-model.trim="listFilters.requirement_id" placeholder="全部需求"></label>
-      <label>场景 ID<input v-model.trim="listFilters.scenario_id" placeholder="全部场景"></label>
-      <label>场景版本 ID<input v-model.trim="listFilters.scenario_version_id" placeholder="全部版本"></label>
-      <details class="advanced-filters"><summary>指标筛选</summary><div class="fields compact-fields">
-        <label>TTC 下限（s）<input v-model="listFilters.min_ttc" type="number" step="any" min="0" max="10"></label>
-        <label>TTC 上限（s）<input v-model="listFilters.max_ttc" type="number" step="any" min="0" max="10"></label>
-        <label>碰撞<select v-model="listFilters.collision"><option value="">全部</option><option value="true">是</option><option value="false">否</option></select></label>
-        <label>越界<select v-model="listFilters.out_of_road"><option value="">全部</option><option value="true">是</option><option value="false">否</option></select></label>
-      </div></details>
-      <button :disabled="loading">筛选 / 刷新</button>
-    </form>
-    <div class="table-scroll">
-      <table><thead><tr><th>运行 ID</th><th>场景版本 ID</th><th>状态</th><th>运行模式</th><th>最小 TTC</th><th>安全标记</th><th>创建时间</th></tr></thead>
-        <tbody><tr v-for="item in records" :key="item.run_id">
-          <td class="mono"><a :title="item.run_id" :href="`#/runs/${item.run_id}`">{{ shortId(item.run_id) }}</a></td>
-          <td class="mono" :title="item.scenario_version_id">{{ shortId(item.scenario_version_id) }}</td>
-          <td><span class="tag" :data-state="item.status">{{ statusNames[item.status] }}</span></td>
-          <td>{{ item.visualize ? '可视化' : '无画面' }}</td><td>{{ ttc(item.min_ttc) }}</td>
-          <td><span v-if="item.label" class="tag" :data-state="item.label.value">{{ safetyNames[item.label.value] }}</span><span v-else>—</span></td>
-          <td>{{ time(item.created_at) }}</td>
-        </tr></tbody></table>
+  <section v-if="!id" class="panel form-panel">
+    <h2>选择场景</h2>
+    <p class="hint">从场景库选择当前版本，再启动运行。</p>
+    <div ref="scenePickerRef" class="scene-picker">
+      <span id="scene-picker-label" class="scene-picker-label">已生成的场景</span>
+      <button id="scene-picker-trigger" ref="sceneTriggerRef" type="button" class="scene-picker-trigger"
+        data-testid="scene-picker-trigger" aria-haspopup="listbox" :aria-expanded="scenePickerOpen"
+        aria-controls="scene-picker-options" aria-labelledby="scene-picker-label scene-picker-trigger"
+        :disabled="starting || !!(run && active(run))" @click="scenePickerOpen ? closeScenePicker() : openScenePicker()">
+        <span>{{ selectedScene ? `${sceneName(selectedScene)} · v${selectedScene.version} · ${shortId(selectedScene.scenario_id)}` : '选择场景版本' }}</span>
+        <span aria-hidden="true">▾</span>
+      </button>
+      <div v-if="scenePickerOpen" class="scene-picker-popover" data-testid="scene-picker-popover">
+        <div id="scene-picker-options" ref="sceneListRef" class="scene-picker-options" role="listbox"
+          aria-label="已生成的场景" tabindex="0"
+          :aria-activedescendant="scenes.length ? `scene-option-${scenes[sceneHighlight]?.id ?? scenes[0].id}` : undefined"
+          @keydown="scenePickerKeydown">
+          <button v-for="(scene, index) in scenes" :id="`scene-option-${scene.id}`" :key="scene.id" type="button"
+            role="option" tabindex="-1" class="scene-picker-option" :class="{ highlighted: index === sceneHighlight }"
+            :aria-selected="scene.id === selectedScene?.id" :data-testid="`scene-option-${scene.id}`"
+            @pointerenter="sceneHighlight = index" @click="selectScene(scene)">
+            <span>{{ sceneName(scene) }} · v{{ scene.version }}</span>
+            <span class="mono">{{ shortId(scene.scenario_id) }}</span>
+          </button>
+        </div>
+        <div class="scene-picker-footer">
+          <p v-if="sceneError" class="error" role="alert">{{ sceneError }}</p>
+          <p v-if="!scenes.length && !sceneLoading && !sceneError" class="hint">暂无已生成的场景</p>
+          <template v-if="scenes.length">
+            <button type="button" data-testid="scene-previous-page" :aria-disabled="sceneLoading || sceneOffset === 0"
+              @click="changeScenePage(-1)">上一页</button>
+            <span class="hint" data-testid="scene-page-number">第 {{ sceneOffset / limit + 1 }} 页</span>
+            <button type="button" data-testid="scene-next-page" :aria-disabled="sceneLoading || !sceneHasMore"
+              @click="changeScenePage(1)">下一页</button>
+          </template>
+          <button v-else-if="sceneError" type="button" :disabled="sceneLoading" @click="loadScenes()">重试加载</button>
+          <p v-if="sceneLoading" class="hint" role="status">正在加载场景…</p>
+        </div>
+      </div>
     </div>
-    <div v-if="!loading && !records.length" class="empty">暂无符合条件的运行记录</div>
-    <div v-if="offset || records.length === limit" class="pagination">
-      <button :disabled="loading || !offset" @click="loadList(offset - limit)">上一页</button><span>第 {{ offset / limit + 1 }} 页</span>
-      <button :disabled="loading || records.length < limit" @click="loadList(offset + limit)">下一页</button>
+    <p v-if="!sceneLoading && !sceneError && !scenes.length" class="hint">暂无已生成的场景。<a href="#/scenarios">前往参数化场景</a>创建场景。</p>
+    <div class="actions">
+      <button :disabled="!selectedScene || starting || !!(run && active(run))" @click="startRun(false)">启动运行</button>
+      <button class="primary" :disabled="!selectedScene || starting || !!(run && active(run))" @click="startRun(true)">可视化运行</button>
+      <a v-if="selectedScene" :href="`#/scenarios/${selectedScene.scenario_id}/versions/${selectedScene.id}`">查看场景版本</a>
     </div>
   </section>
-  <template v-else-if="run">
+  <p v-if="loading && (id || currentRunId)" class="hint" role="status">正在加载运行…</p>
+  <p v-if="error" class="error" role="alert">{{ error }}</p>
+  <p v-if="actionError" class="error" role="alert">{{ actionError }}</p>
+  <template v-if="run">
     <section class="run-strip panel" aria-label="运行概览">
       <div><span>运行状态</span><strong data-testid="run-status" class="tag" :data-state="run.status">{{ statusNames[run.status] }}</strong></div>
       <div><span>仿真时间</span><strong data-testid="simulation-time" class="mono">{{ run.sim_time_s.toFixed(1) }} s</strong></div>
@@ -301,7 +428,7 @@ onUnmounted(() => {
         <img v-if="frame" :src="frame" alt="MetaDrive 实时俯视画面">
         <p v-else>{{ active(run) ? '等待 MetaDrive 俯视画面…' : '实时画面已结束，可查看运行结果。' }}</p>
       </div>
-      <div class="live-footer"><span>MetaDrive · 俯视</span><span class="mono">RUN / {{ id }}</span></div>
+      <div class="live-footer"><span>MetaDrive · 俯视</span><span class="mono">RUN / {{ currentRunId }}</span></div>
     </section>
     <p v-if="result && active(run)" class="hint">仿真结束后显示指标和轨迹。</p>
     <template v-if="result && !active(run)">
@@ -361,4 +488,39 @@ onUnmounted(() => {
       </section>
     </template>
   </template>
+  <section v-if="!id" class="panel" aria-label="运行历史">
+    <div class="panel-title"><h2>运行历史</h2></div>
+    <form class="filters run-filters" aria-label="筛选运行" @submit.prevent="loadList()">
+      <label>运行状态<select v-model="listFilters.status"><option value="">全部状态</option>
+        <option v-for="(name, key) in statusNames" :key="key" :value="key">{{ name }}</option></select></label>
+      <label>安全标记<select v-model="listFilters.label"><option value="">全部标记</option>
+        <option v-for="(name, key) in safetyNames" :key="key" :value="key">{{ name }}</option></select></label>
+      <label>需求 ID<input v-model.trim="listFilters.requirement_id" placeholder="全部需求"></label>
+      <label>场景 ID<input v-model.trim="listFilters.scenario_id" placeholder="全部场景"></label>
+      <label>场景版本 ID<input v-model.trim="listFilters.scenario_version_id" placeholder="全部版本"></label>
+      <details class="advanced-filters"><summary>指标筛选</summary><div class="fields compact-fields">
+        <label>TTC 下限（s）<input v-model="listFilters.min_ttc" type="number" step="any" min="0" max="10"></label>
+        <label>TTC 上限（s）<input v-model="listFilters.max_ttc" type="number" step="any" min="0" max="10"></label>
+        <label>碰撞<select v-model="listFilters.collision"><option value="">全部</option><option value="true">是</option><option value="false">否</option></select></label>
+        <label>越界<select v-model="listFilters.out_of_road"><option value="">全部</option><option value="true">是</option><option value="false">否</option></select></label>
+      </div></details>
+      <button :disabled="loading">筛选 / 刷新</button>
+    </form>
+    <div class="table-scroll">
+      <table><thead><tr><th>运行 ID</th><th>场景版本 ID</th><th>状态</th><th>运行模式</th><th>最小 TTC</th><th>安全标记</th><th>创建时间</th></tr></thead>
+        <tbody><tr v-for="item in records" :key="item.run_id">
+          <td class="mono"><a :title="item.run_id" :href="`#/runs/${item.run_id}`">{{ shortId(item.run_id) }}</a></td>
+          <td class="mono" :title="item.scenario_version_id">{{ shortId(item.scenario_version_id) }}</td>
+          <td><span class="tag" :data-state="item.status">{{ statusNames[item.status] }}</span></td>
+          <td>{{ item.visualize ? '可视化' : '无画面' }}</td><td>{{ ttc(item.min_ttc) }}</td>
+          <td><span v-if="item.label" class="tag" :data-state="item.label.value">{{ safetyNames[item.label.value] }}</span><span v-else>—</span></td>
+          <td>{{ time(item.created_at) }}</td>
+        </tr></tbody></table>
+    </div>
+    <div v-if="!loading && !records.length" class="empty">暂无符合条件的运行记录</div>
+    <div v-if="offset || records.length === limit" class="pagination">
+      <button :disabled="loading || !offset" @click="loadList(offset - limit)">上一页</button><span>第 {{ offset / limit + 1 }} 页</span>
+      <button :disabled="loading || records.length < limit" @click="loadList(offset + limit)">下一页</button>
+    </div>
+  </section>
 </template>

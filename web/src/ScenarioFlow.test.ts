@@ -42,6 +42,7 @@ class TestSocket extends EventTarget {
 let app: VueWrapper
 let savedRequirements: typeof requirement[]
 let savedScenes: typeof scene[]
+let scenePageDelay: Promise<void> | undefined
 let run: Record<string, unknown> | undefined
 let labelHistoryFails: boolean
 let linkStatus: 'current' | 'stale' | undefined
@@ -49,6 +50,7 @@ let verificationStatus: 'pending' | 'verified' | 'unavailable' | undefined
 let requests: { path: string; method: string; body?: unknown }[]
 let createObjectURL: ReturnType<typeof vi.fn>
 let revokeObjectURL: ReturnType<typeof vi.fn>
+let localStorageDescriptor: PropertyDescriptor | undefined
 
 function open(hash: string) {
   window.history.replaceState(null, '', hash)
@@ -66,9 +68,16 @@ async function clickLink(label: string) {
 
 beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+  localStorageDescriptor = Object.getOwnPropertyDescriptor(window, 'localStorage')
+  const storage = new Map<string, string>()
+  Object.defineProperty(window, 'localStorage', { configurable: true, value: {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => { storage.set(key, value) },
+  } })
   open('#/requirements')
   savedRequirements = []
   savedScenes = []
+  scenePageDelay = undefined
   linkStatus = undefined
   verificationStatus = undefined
   labelHistoryFails = false
@@ -101,7 +110,13 @@ beforeEach(() => {
       savedScenes.push(scene)
       return json(scene)
     }
-    if (path === '/api/scenarios') return json(page(savedScenes))
+    if (path === '/api/scenarios') {
+      const params = new URL(input, 'http://local').searchParams
+      const offset = Number(params.get('offset') ?? 0)
+      const limit = Number(params.get('limit') ?? 25)
+      if (offset && scenePageDelay) await scenePageDelay
+      return json(page(savedScenes.slice(offset, offset + limit)))
+    }
     if (path === '/api/scenarios/scene-1') return json(savedScenes[0] ?? scene)
     if (path.startsWith('/api/scenarios/scene-1/versions/')) return json(savedScenes.find(item => path.endsWith(`/${item.id}`)))
     if (path === '/api/scenarios/scene-1/versions') return json(page(savedScenes))
@@ -140,9 +155,207 @@ afterEach(() => {
   app?.unmount()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+  if (localStorageDescriptor) Object.defineProperty(window, 'localStorage', localStorageDescriptor)
+  else Reflect.deleteProperty(window, 'localStorage')
 })
 
 describe('Task 7 需求与仿真证据闭环', () => {
+  it('侧栏可收起为图标导航并记住用户选择', async () => {
+    app = mount(App)
+    await flushPromises()
+
+    expect(app.get('.shell').classes()).not.toContain('sidebar-collapsed')
+    await app.get('[data-testid="sidebar-toggle"]').trigger('click')
+    expect(app.get('.shell').classes()).toContain('sidebar-collapsed')
+    expect(app.get('nav a[href="#/runs"]').attributes('aria-label')).toBe('仿真运行')
+    expect(app.get('[data-testid="sidebar-toggle"]').attributes('aria-label')).toBe('展开导航栏')
+    expect(window.localStorage.getItem('metadrive.sidebarCollapsed')).toBe('true')
+    open('#/runs')
+    await flushPromises()
+    expect(app.get('nav a[href="#/runs"]').attributes('aria-current')).toBe('page')
+    expect(app.get('.shell').classes()).toContain('sidebar-collapsed')
+
+    app.unmount()
+    app = mount(App)
+    await flushPromises()
+    expect(app.get('.shell').classes()).toContain('sidebar-collapsed')
+    await app.get('[data-testid="sidebar-toggle"]').trigger('click')
+    expect(app.get('.shell').classes()).not.toContain('sidebar-collapsed')
+    expect(window.localStorage.getItem('metadrive.sidebarCollapsed')).toBe('false')
+  })
+
+  it('收起的侧栏悬停时临时展开，移开后恢复', async () => {
+    app = mount(App)
+    await flushPromises()
+    await app.get('[data-testid="sidebar-toggle"]').trigger('click')
+    expect(app.get('.shell').classes()).toContain('sidebar-collapsed')
+
+    await app.get('aside.sidebar').trigger('mouseenter')
+    expect(app.get('.shell').classes()).not.toContain('sidebar-collapsed')
+    expect(window.localStorage.getItem('metadrive.sidebarCollapsed')).toBe('true')
+    await app.get('aside.sidebar').trigger('mouseleave')
+    expect(app.get('.shell').classes()).toContain('sidebar-collapsed')
+
+    await app.get('aside.sidebar').trigger('mouseenter')
+    await app.get('[data-testid="sidebar-toggle"]').trigger('click')
+    await app.get('aside.sidebar').trigger('mouseleave')
+    expect(app.get('.shell').classes()).not.toContain('sidebar-collapsed')
+    expect(window.localStorage.getItem('metadrive.sidebarCollapsed')).toBe('false')
+  })
+
+  it('在场景选择弹层内翻页并保留跨页选择', async () => {
+    savedScenes = Array.from({ length: 26 }, (_, index) => ({
+      ...scene, id: `scene-v${index + 1}`, scenario_id: `scene-${index + 1}`,
+    }))
+    open('#/runs')
+    app = mount(App)
+    await flushPromises()
+
+    await app.get('[data-testid="scene-picker-trigger"]').trigger('click')
+    expect(app.get('[role="listbox"]').findAll('[role="option"]')).toHaveLength(25)
+    expect(app.get('[data-testid="scene-page-number"]').text()).toBe('第 1 页')
+    await app.get('[data-testid="scene-next-page"]').trigger('click')
+    await flushPromises()
+    expect(app.get('[role="listbox"]').findAll('[role="option"]')).toHaveLength(1)
+    expect(app.find('[data-testid="scene-option-scene-v1"]').exists()).toBe(false)
+    expect(app.get('[data-testid="scene-page-number"]').text()).toBe('第 2 页')
+    expect(app.get('[data-testid="scene-next-page"]').attributes('aria-disabled')).toBe('true')
+    await app.get('[data-testid="scene-option-scene-v26"]').trigger('click')
+    expect(app.find('[role="listbox"]').exists()).toBe(false)
+    expect(app.get('[data-testid="scene-picker-trigger"]').text()).toContain('scene-26')
+    await app.get('[data-testid="scene-picker-trigger"]').trigger('click')
+    await app.get('[data-testid="scene-previous-page"]').trigger('click')
+    await flushPromises()
+    expect(app.get('[role="listbox"]').findAll('[role="option"]')).toHaveLength(25)
+    expect(app.get('[data-testid="scene-picker-trigger"]').text()).toContain('scene-26')
+    await app.get('[role="listbox"]').trigger('keydown', { key: 'Escape' })
+    await app.findAll('button').find(button => button.text() === '启动运行')?.trigger('click')
+    await flushPromises()
+    expect(requests).toContainEqual({ method: 'POST', path: '/api/runs', body: {
+      scenario_version_id: 'scene-v26', visualize: false,
+    } })
+  })
+
+  it('下一页按钮失去焦点时弹层保持打开', async () => {
+    savedScenes = Array.from({ length: 26 }, (_, index) => ({
+      ...scene, id: `scene-v${index + 1}`, scenario_id: `scene-${index + 1}`,
+    }))
+    let releasePage: () => void = () => {}
+    scenePageDelay = new Promise<void>(resolve => { releasePage = resolve })
+    open('#/runs')
+    app = mount(App)
+    await flushPromises()
+
+    await app.get('[data-testid="scene-picker-trigger"]').trigger('click')
+    await app.get('[data-testid="scene-next-page"]').trigger('click')
+    await app.get('.scene-picker').trigger('focusout', { relatedTarget: null })
+    const stayedOpen = app.find('[role="listbox"]').exists()
+    releasePage()
+    await flushPromises()
+    expect(stayedOpen).toBe(true)
+    expect(app.get('[role="listbox"]').findAll('[role="option"]')).toHaveLength(1)
+  })
+
+  it('焦点移出场景选择区时关闭弹层', async () => {
+    savedScenes = [scene]
+    open('#/runs')
+    app = mount(App)
+    await flushPromises()
+
+    await app.get('[data-testid="scene-picker-trigger"]').trigger('click')
+    document.body.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    await flushPromises()
+    expect(app.find('[role="listbox"]').exists()).toBe(false)
+  })
+
+  it('场景选择支持键盘确认与关闭', async () => {
+    savedScenes = [scene, { ...scene, id: 'scene-v2', scenario_id: 'scene-2' }]
+    open('#/runs')
+    app = mount(App)
+    await flushPromises()
+
+    await app.get('[data-testid="scene-picker-trigger"]').trigger('click')
+    await app.get('[role="listbox"]').trigger('keydown', { key: 'ArrowDown' })
+    await app.get('[role="listbox"]').trigger('keydown', { key: 'Enter' })
+    expect(app.get('[data-testid="scene-picker-trigger"]').text()).toContain('scene-2')
+    expect(app.find('[role="listbox"]').exists()).toBe(false)
+    await app.get('[data-testid="scene-picker-trigger"]').trigger('click')
+    await app.get('[role="listbox"]').trigger('keydown', { key: 'Escape' })
+    expect(app.find('[role="listbox"]').exists()).toBe(false)
+  })
+
+  it('焦点移到弹层内的翻页按钮时保持弹层打开', async () => {
+    savedScenes = Array.from({ length: 26 }, (_, index) => ({
+      ...scene, id: `scene-v${index + 1}`, scenario_id: `scene-${index + 1}`,
+    }))
+    open('#/runs')
+    app = mount(App)
+    await flushPromises()
+
+    await app.get('[data-testid="scene-picker-trigger"]').trigger('click')
+    const next = app.get('[data-testid="scene-next-page"]')
+    await app.get('[role="listbox"]').trigger('focusout', { relatedTarget: next.element })
+    expect(app.find('[role="listbox"]').exists()).toBe(true)
+    await app.get('[role="listbox"]').trigger('keydown', { key: 'Tab' })
+    expect(app.find('[data-testid="scene-next-page"]').exists()).toBe(true)
+  })
+
+  it('从仿真运行首页选择场景后在本页观看可视化运行', async () => {
+    savedScenes = [scene]
+    open('#/runs')
+    app = mount(App)
+    await flushPromises()
+
+    await app.get('[data-testid="scene-picker-trigger"]').trigger('click')
+    await app.get('[data-testid="scene-option-scene-v1"]').trigger('click')
+    await app.findAll('button').find(button => button.text() === '可视化运行')?.trigger('click')
+    await flushPromises()
+
+    expect(requests).toContainEqual({ method: 'POST', path: '/api/runs', body: {
+      scenario_version_id: scene.id, visualize: true,
+    } })
+    expect(window.location.hash).toBe('#/runs')
+    expect(app.get('[data-testid="run-status"]').text()).toBe('运行中')
+    expect(app.get('a[href="#/runs/run-007"]').text()).toBe('查看运行详情')
+    const socket = TestSocket.connections[0]
+    socket.onmessage?.(new MessageEvent('message', { data: new Blob(['jpeg']) }))
+    await flushPromises()
+    expect(app.get('img[alt="MetaDrive 实时俯视画面"]').attributes('src')).toBe('blob:real-frame')
+    expect(app.find('form[aria-label="筛选运行"]').exists()).toBe(true)
+  })
+
+  it('从仿真运行首页启动无画面运行并在下方保留历史记录', async () => {
+    savedScenes = [scene]
+    open('#/runs')
+    app = mount(App)
+    await flushPromises()
+
+    await app.get('[data-testid="scene-picker-trigger"]').trigger('click')
+    await app.get('[data-testid="scene-option-scene-v1"]').trigger('click')
+    await app.findAll('button').find(button => button.text() === '启动运行')?.trigger('click')
+    await flushPromises()
+
+    expect(requests).toContainEqual({ method: 'POST', path: '/api/runs', body: {
+      scenario_version_id: scene.id, visualize: false,
+    } })
+    expect(window.location.hash).toBe('#/runs')
+    expect(app.get('[data-testid="run-status"]').text()).toBe('运行中')
+    expect(app.find('.live-panel').exists()).toBe(false)
+    expect(TestSocket.connections).toHaveLength(0)
+    const history = app.get('section[aria-label="运行历史"]')
+    expect(app.get('.run-strip').element.compareDocumentPosition(history.element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(app.text()).toContain('运行历史')
+  })
+
+  it('没有场景时引导先创建场景', async () => {
+    open('#/runs')
+    app = mount(App)
+    await flushPromises()
+
+    expect(app.get('main a[href="#/scenarios"]').text()).toBe('前往参数化场景')
+    expect(app.find('[role="listbox"]').exists()).toBe(false)
+  })
+
   it('通过注册元数据创建场景、显示对应运行的俯视帧，并回到需求证据', async () => {
     app = mount(App)
     await flushPromises()
