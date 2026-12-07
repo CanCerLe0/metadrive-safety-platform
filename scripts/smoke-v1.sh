@@ -5,19 +5,40 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export UV_CACHE_DIR="$PWD/.cache/uv"
 export MPLCONFIGDIR="$PWD/.cache/matplotlib"
-mkdir -p "$UV_CACHE_DIR" "$MPLCONFIGDIR"
-uv sync --dev --locked
-npm --prefix web ci
-
 EVIDENCE_DIR="${SAFETY_V1_EVIDENCE_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/metadrive-v1.XXXXXX")}"
+if [[ -e "$EVIDENCE_DIR" ]] && [[ -n "$(find "$EVIDENCE_DIR" -mindepth 1 -maxdepth 1 -print -quit)" ]]; then
+  echo "Evidence directory must be empty: $EVIDENCE_DIR" >&2
+  exit 1
+fi
 mkdir -p "$EVIDENCE_DIR"
 export SAFETY_PLATFORM_VAR="$EVIDENCE_DIR/data"
+export SAFETY_PLATFORM_DB="$SAFETY_PLATFORM_VAR/safety_platform.sqlite3"
 export SAFETY_V1_EVIDENCE_DIR="$EVIDENCE_DIR"
 API_PORT="${SAFETY_V1_API_PORT:-18780}"
 WEB_PORT="${SAFETY_V1_WEB_PORT:-18781}"
 export SAFETY_V1_API_PORT="$API_PORT"
 export SAFETY_V1_WEB_PORT="$WEB_PORT"
 echo "Evidence directory: $EVIDENCE_DIR"
+
+python3 - <<'PY'
+import os
+import socket
+import sys
+
+ports = (int(os.environ["SAFETY_V1_API_PORT"]), int(os.environ["SAFETY_V1_WEB_PORT"]))
+if ports[0] == ports[1]:
+    sys.exit("API and Web ports must differ")
+for port in ports:
+    with socket.socket() as listener:
+        try:
+            listener.bind(("127.0.0.1", port))
+        except OSError as exc:
+            sys.exit(f"Local port {port} is unavailable: {exc}")
+PY
+
+mkdir -p "$UV_CACHE_DIR" "$MPLCONFIGDIR"
+uv sync --dev --locked
+npm --prefix web ci
 
 api_pid= worker_pid= web_pid=
 cleanup() {
@@ -42,6 +63,12 @@ for _ in {1..80}; do
 done
 curl -fsS "http://127.0.0.1:$API_PORT/api/templates" >/dev/null
 curl -fsS "http://127.0.0.1:$WEB_PORT/" >/dev/null
+for pid in "$api_pid" "$worker_pid" "$web_pid"; do
+  if ! kill -0 "$pid" 2>/dev/null; then
+    echo "A launched service exited; inspect $EVIDENCE_DIR/*.log" >&2
+    exit 1
+  fi
+done
 
 uv run --locked python - <<'PY'
 import io
