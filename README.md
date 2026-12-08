@@ -20,9 +20,17 @@
 
 后端采用 Python 3.11、FastAPI 和 SQLite，独立 worker 运行 MetaDrive 仿真任务；前端采用 Vue 3 和 TypeScript。场景规格、原生数据集、运行轨迹、指标及模型版本共同构成可复验的证据链。目标运行环境为 macOS arm64。
 
-## 启动后端
+## 本地启动
 
-在项目根目录打开两个终端，分别启动 API 和仿真 worker。
+本地人工审核可在项目根目录用一个终端启动全部服务：
+
+```sh
+scripts/start-local.sh
+```
+
+网页地址为 `http://127.0.0.1:5173/`，API 文档为 `http://127.0.0.1:8000/docs`。按 Ctrl+C 统一停止；日志保存在 `var/logs/`。脚本使用已有的 `var/` 数据，首次缺少前端依赖时会运行 `npm ci`。如需更换端口，可设置 `SAFETY_LOCAL_API_PORT` 和 `SAFETY_LOCAL_WEB_PORT`。
+
+也可以在项目根目录打开两个终端，分别启动 API 和仿真 worker。
 
 ```sh
 UV_CACHE_DIR="$PWD/.cache/uv" uv run --locked safety-platform serve
