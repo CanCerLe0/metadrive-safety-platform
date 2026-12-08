@@ -125,11 +125,13 @@ beforeEach(() => {
       return json({ status: linkStatus })
     }
     if (path === '/api/runs' && method === 'POST') {
-      run = { ...initialRun, visualize: body.visualize }
+      const runId = run ? 'run-008' : 'run-007'
+      run = { ...initialRun, id: runId, run_id: runId, visualize: body.visualize }
       return json(run)
     }
     if (path === '/api/runs') return json(page(run ? [run] : []))
     if (path === '/api/runs/run-007') return json(run)
+    if (path === '/api/runs/run-008') return json(run)
     if (path === '/api/runs/run-007/trajectory') return json({ steps: [
       { sim_time_s: 0, ego: { position: [0, 0] }, actors: {} },
       { sim_time_s: 1, ego: { position: [10, 3.5] }, actors: {} },
@@ -345,6 +347,31 @@ describe('Task 7 需求与仿真证据闭环', () => {
     const history = app.get('section[aria-label="运行历史"]')
     expect(app.get('.run-strip').element.compareDocumentPosition(history.element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(app.text()).toContain('运行历史')
+  })
+
+  it('从运行历史进入详情后可直接重新可视化运行同一场景版本', async () => {
+    run = finishedRun
+    open('#/runs')
+    app = mount(App)
+    await flushPromises()
+
+    await clickLink('run-007')
+    expect(app.get('h1').text()).toBe('仿真运行详情')
+    expect(app.get('[data-testid="rerun-visual"]').text()).toBe('可视化运行')
+    await app.get('[data-testid="rerun-visual"]').trigger('click')
+    await flushPromises()
+
+    expect(requests).toContainEqual({ method: 'POST', path: '/api/runs', body: {
+      scenario_version_id: 'scene-v1', visualize: true,
+    } })
+    expect(window.location.hash).toBe('#/runs/run-008')
+    await vi.waitFor(() => expect(app.get('.page-header .mono').text()).toContain('run-008'))
+    await flushPromises()
+    expect(app.get('[data-testid="run-status"]').text()).toBe('运行中')
+    expect(TestSocket.connections.at(-1)?.url).toMatch(/\/api\/runs\/run-008\/frames$/)
+    TestSocket.connections.at(-1)?.onmessage?.(new MessageEvent('message', { data: new Blob(['jpeg']) }))
+    await flushPromises()
+    expect(app.get('img[alt="MetaDrive 实时俯视画面"]').attributes('src')).toBe('blob:real-frame')
   })
 
   it('没有场景时引导先创建场景', async () => {

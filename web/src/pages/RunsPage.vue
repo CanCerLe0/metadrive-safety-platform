@@ -286,6 +286,17 @@ async function startRun(visualize: boolean) {
   finally { starting.value = false }
 }
 
+async function rerunVisual() {
+  if (!id || !run.value || starting.value) return
+  starting.value = true
+  actionError.value = ''
+  try {
+    const created = await api.start(run.value.scenario_version_id, true)
+    window.location.hash = `#/runs/${created.run_id}`
+  } catch (err) { actionError.value = message(err) }
+  finally { starting.value = false }
+}
+
 async function loadLabels() {
   historyError.value = ''
   try {
@@ -354,6 +365,8 @@ onUnmounted(() => {
       <a v-if="runSceneId" class="button" :href="`#/trace/scenarios/${runSceneId}`">场景追溯</a>
       <button v-if="run && active(run)" class="danger" :disabled="stopping || run.stop_requested" @click="stop">{{ stopping || run.stop_requested ? '正在停止…' : '停止运行' }}</button>
       <a v-if="run && !active(run) && !result" class="button primary" :href="`#/runs/${currentRunId}/result${id && props.query.size ? `?${props.query}` : ''}`">查看结果</a>
+      <button v-if="id && !result && run" class="primary" data-testid="rerun-visual"
+        :disabled="starting" @click="rerunVisual">可视化运行</button>
     </div>
   </header>
   <section v-if="!id" class="panel form-panel">
